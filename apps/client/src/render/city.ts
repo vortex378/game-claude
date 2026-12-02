@@ -29,7 +29,7 @@ export function buildCity(world: World): City {
   const { rc, nb, road, block, half, plazas, exit } = world;
   const r = mulberry32(4242);
   const blds: THREE.BufferGeometry[] = [], bands: THREE.BufferGeometry[] = [], roofs: THREE.BufferGeometry[] = [], tanks: THREE.BufferGeometry[] = [], ledges: THREE.BufferGeometry[] = [];
-  const trees: [number, number, number][] = [];
+  const trees: [number, number, number][] = world.trees.map((t) => [t.x, t.z, t.s]);
   const crowns: [number, number, number, number, number][] = [];
   const blinkers: THREE.Mesh[] = [];
   const billboardSpots: { x: number; z: number; w: number; d: number; h: number }[] = [];
@@ -77,18 +77,14 @@ export function buildCity(world: World): City {
       continue;
     }
     const s = new THREE.BoxGeometry(block, 0.28, block); s.translate(cx, 0.14, cz); walks.push(s);
-    // street trees along the kerbs, gaps near the corners
-    for (let t = -block / 2 + 9; t <= block / 2 - 9; t += 12) {
-      for (const [tx, tz] of [[cx + t, z0 + 1.6], [cx + t, z1 - 1.6], [x0 + 1.6, cz + t], [x1 - 1.6, cz + t]]) if (r() < 0.8) trees.push([tx, tz, 0.8 + r() * 0.5]);
-    }
     for (const [w, d, x, z] of [[block, 0.5, cx, z0 + 0.25], [block, 0.5, cx, z1 - 0.25], [0.5, block, x0 + 0.25, cz], [0.5, block, x1 - 0.25, cz]]) {
       const c = new THREE.BoxGeometry(w, 0.32, d); c.translate(x, 0.16, z); curbs.push(c);
     }
     // Districts: glass towers downtown, offices around them, brick and flats at the edge.
-    const ring = Math.max(Math.abs(i - center), Math.abs(j - center));
-    const inset = 3.5, lots = ring < 1 ? (r() < 0.6 ? 1 : 2) : (r() < 0.25 ? 1 : 2), lw = (block - inset * 2) / lots;
-    for (let a = 0; a < lots; a++) for (let b = 0; b < lots; b++) {
-      const seed = r() * 100, w = lw - 1.5 - r() * 3, d = lw - 1.5 - r() * 3, x = x0 + inset + lw * a + lw / 2, z = z0 + inset + lw * b + lw / 2;
+    // Plots come from the shared world, so what you see is exactly what you can hit.
+    const blockLots = world.lots.filter((l) => l.x > x0 && l.x < x1 && l.z > z0 && l.z < z1);
+    for (const lot of blockLots) {
+      const { seed, w, d, x, z, ring } = lot, lots = blockLots.length;
       let style: number, h: number;
       if (ring < 1) { style = r() < 0.7 ? 0 : 1; h = (lots === 1 ? 90 : 60) + r() * 90; }
       else if (ring < 2) { style = r() < 0.35 ? 0 : (r() < 0.7 ? 1 : 2); h = 30 + r() * 55; }
@@ -207,8 +203,8 @@ export function buildCity(world: World): City {
   const pools: THREE.BufferGeometry[] = [];
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), Y = new THREE.Vector3(0, 1, 0);
   let k = 0;
-  for (let i = 0; i <= nb; i++) for (let j = 0; j <= nb; j++) for (const sgn of [1, -1]) {
-    const x = rc(i) + sgn * (road / 2 + 0.9), z = rc(j) + sgn * (road / 2 + 0.9), ax = x - sgn * 1.6, az = z - sgn * 1.6;
+  for (const { x, z, sgn } of world.lamps) {
+    const ax = x - sgn * 1.6, az = z - sgn * 1.6;
     q.setFromAxisAngle(Y, sgn > 0 ? Math.PI * 1.25 : Math.PI * 0.25);
     m4.compose(v.set(x, 4.5, z), q, one); poles.setMatrixAt(k, m4);
     m4.compose(v.set((x + ax) / 2, 8.9, (z + az) / 2), q, one); arms.setMatrixAt(k, m4);
@@ -222,8 +218,7 @@ export function buildCity(world: World): City {
 
   // traffic lights at every crossing (cycling; decorative for now)
   const tlPole: THREE.BufferGeometry[] = [], tlBox: THREE.BufferGeometry[] = [], tlPos: [number, number][] = [];
-  for (let i = 0; i <= nb; i++) for (let j = 0; j <= nb; j++) {
-    const x = rc(i) - road / 2 - 0.8, z = rc(j) + road / 2 + 0.8;
+  for (const { x, z } of world.signals) {
     const p = new THREE.CylinderGeometry(0.13, 0.16, 6.4, 6); p.translate(x, 3.2, z); tlPole.push(p);
     const bx = new THREE.BoxGeometry(0.55, 1.5, 0.5); bx.translate(x, 5.7, z); tlBox.push(bx);
     tlPos.push([x, z]);
@@ -252,6 +247,23 @@ export function buildCity(world: World): City {
     sh.moveTo(0, 0); sh.lineTo(-3, 3); sh.lineTo(-1.8, 3); sh.lineTo(1.2, 0); sh.lineTo(-1.8, -3); sh.lineTo(-3, -3); sh.lineTo(0, 0);
     const ar = new THREE.Mesh(new THREE.ShapeGeometry(sh), arrowM);
     ar.rotation.x = -Math.PI / 2; ar.position.set(half - 30 + a * 8, 0.05, exit.z); scene.add(ar);
+  }
+
+  // concrete barriers along the city edge, exactly where the physics walls are,
+  // with reflective red and white chevrons so they read at night
+  {
+    const body: THREE.BufferGeometry[] = [], strips: THREE.BufferGeometry[] = [];
+    for (const wb of world.walls) {
+      const w = wb.x1 - wb.x0, d = wb.z1 - wb.z0, cx = (wb.x0 + wb.x1) / 2, cz = (wb.z0 + wb.z1) / 2;
+      body.push(new THREE.BoxGeometry(w, 1.1, d).translate(cx, 0.55, cz));
+      const along = w > d ? w : d;
+      for (let k = 0; k < along; k += 4) {
+        const sx = w > d ? wb.x0 + k + 1 : cx, sz = w > d ? cz : wb.z0 + k + 1;
+        strips.push(new THREE.BoxGeometry(w > d ? 2 : w + 0.04, 0.22, w > d ? d + 0.04 : 2).translate(sx, 0.78, sz));
+      }
+    }
+    scene.add(new THREE.Mesh(mergeGeometries(body), new THREE.MeshStandardMaterial({ color: 0x8c8d93, roughness: 0.85 })));
+    scene.add(new THREE.Mesh(mergeGeometries(strips), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 0.12, 0.12), toneMapped: false })));
   }
 
   let bbT = 0;

@@ -2,7 +2,7 @@ import { angNorm, dcos, dsin, dlen } from './math';
 import { DT } from './constants';
 import type { CarStats } from './cars';
 import type { TickInput } from './input';
-import { trafficPos, type World } from './world';
+import { nearSolids, trafficPos, type World } from './world';
 
 export type SimEvent = 'boost' | 'crash' | 'near' | 'wall' | 'scrape';
 
@@ -27,7 +27,9 @@ export interface CarState {
 }
 
 const COP_SPEED_BONUS = 52.5 / 50;
-const CAR_RADIUS = 1.8;
+const REVERSE_MAX = 12;
+/** Car body: two circles of this radius, AXLE metres ahead of and behind the centre. */
+const BODY_R = 1.0, AXLE = 1.25;
 
 export function newCarState(world: World, stats: CarStats): CarState {
   const s = world.start;
@@ -55,13 +57,16 @@ export function stepCar(world: World, c: CarState, inp: TickInput, tick: number,
   if (boosting) c.boostT -= DT;
   const maxS = base * (boosting ? 1.42 : 1);
   const drift = inp.brake && Math.abs(inp.steer) > 0.25 && c.speed > 16;
-  if (inp.brake && !drift) c.speed = Math.max(0, c.speed - 50 * DT);
-  else if (drift) c.speed = Math.max(0, c.speed - 10 * DT);
+  if (inp.brake && !drift) {
+    // brake; once stopped, holding brake reverses (so you can always back out)
+    if (c.speed > 0.3) c.speed = Math.max(0, c.speed - 50 * DT);
+    else c.speed = Math.max(-REVERSE_MAX, c.speed - 14 * DT);
+  } else if (drift) c.speed = Math.max(0, c.speed - 10 * DT);
   else if (c.speed < maxS) c.speed = Math.min(maxS, c.speed + (boosting ? 40 : 22) * st.nitro * DT);
   else c.speed = Math.max(maxS, c.speed - 26 * DT);
   c.steerS += (inp.steer - c.steerS) * Math.min(1, DT * 11);
-  const sf = Math.min(1, c.speed / 50);
-  const rate = (drift ? 2.85 : 2.45 - 1.05 * sf) * st.handling * Math.min(1, c.speed / 5);
+  const sf = Math.min(1, Math.abs(c.speed) / 50);
+  const rate = (drift ? 2.85 : 2.45 - 1.05 * sf) * st.handling * Math.max(-1, Math.min(1, c.speed / 5));
   c.h = angNorm(c.h - c.steerS * rate * DT);
   const fx = dsin(c.h), fz = dcos(c.h), k = Math.min(1, (drift ? 2.0 : 7.5 * st.handling) * DT);
   c.vx += (fx * c.speed - c.vx) * k;
@@ -72,45 +77,67 @@ export function stepCar(world: World, c: CarState, inp: TickInput, tick: number,
   if (drift && c.speed > 25) { c.driftT += DT; c.nitro = Math.min(1, c.nitro + 0.11 * st.nitro * DT); }
   else c.driftT = 0;
 
-  const R = CAR_RADIUS;
-  for (const b of world.solids) {
-    if (c.x > b.x0 - R && c.x < b.x1 + R && c.z > b.z0 - R && c.z < b.z1 + R) {
-      const pl = c.x - (b.x0 - R), pr = (b.x1 + R) - c.x, pd = c.z - (b.z0 - R), pu = (b.z1 + R) - c.z, m = Math.min(pl, pr, pd, pu);
-      let nx = 0, nz = 0;
-      if (m === pl) { c.x = b.x0 - R; nx = -1; }
-      else if (m === pr) { c.x = b.x1 + R; nx = 1; }
-      else if (m === pd) { c.z = b.z0 - R; nz = -1; }
-      else { c.z = b.z1 + R; nz = 1; }
-      wallHit(c, nx, nz, ev);
+  // Body: two circles along the car (front and rear axle), so long cars hit
+  // things where they visibly are, not inside an oversized ring.
+  let touched = false;
+  for (const k of [AXLE, -AXLE]) {
+    const near = nearSolids(world, c.x + fx * k, c.z + fz * k);
+    for (const bi of near.boxes) {
+      const b = world.solids[bi], px = c.x + fx * k, pz = c.z + fz * k, R = BODY_R;
+      if (px > b.x0 - R && px < b.x1 + R && pz > b.z0 - R && pz < b.z1 + R) {
+        // closest point on the box
+        const qx = Math.max(b.x0, Math.min(px, b.x1)), qz = Math.max(b.z0, Math.min(pz, b.z1));
+        let dx = px - qx, dz = pz - qz, d = Math.sqrt(dx * dx + dz * dz);
+        if (d >= R) continue;
+        if (d === 0) {
+          // centre inside the box: push out along the shallowest side
+          const pl = px - b.x0, pr = b.x1 - px, pd = pz - b.z0, pu = b.z1 - pz, m = Math.min(pl, pr, pd, pu);
+          if (m === pl) { dx = -1; dz = 0; d = -pl; } else if (m === pr) { dx = 1; dz = 0; d = -pr; } else if (m === pd) { dx = 0; dz = -1; d = -pd; } else { dx = 0; dz = 1; d = -pu; }
+          c.x += dx * (R - d); c.z += dz * (R - d);
+          wallHit(c, dx, dz, ev); touched = true;
+          continue;
+        }
+        const nx = dx / d, nz = dz / d;
+        c.x += nx * (R - d); c.z += nz * (R - d);
+        wallHit(c, nx, nz, ev); touched = true;
+      }
+    }
+    for (const pi of near.posts) {
+      const p = world.posts[pi], px = c.x + fx * k, pz = c.z + fz * k, dx = px - p.x, dz = pz - p.z, min = p.r + BODY_R, d2 = dx * dx + dz * dz;
+      if (d2 >= min * min) continue;
+      const d = Math.sqrt(d2), nx = d > 0 ? dx / d : 1, nz = d > 0 ? dz / d : 0;
+      c.x += nx * (min - d); c.z += nz * (min - d);
+      wallHit(c, nx, nz, ev); touched = true;
     }
   }
-  const { half, road, exit } = world;
-  const inGap = Math.abs(c.z - exit.z) < road / 2 - 1;
-  if (c.x < -half + R) { c.x = -half + R; wallHit(c, 1, 0, ev); }
-  if (c.z < -half + R) { c.z = -half + R; wallHit(c, 0, 1, ev); }
-  if (c.z > half - R) { c.z = half - R; wallHit(c, 0, -1, ev); }
-  if (c.x > half - R && !inGap && c.x < half + 2) { c.x = half - R; wallHit(c, -1, 0, ev); }
-  if (c.x > half) {
-    if (c.z > exit.z + road / 2 - R) { c.z = exit.z + road / 2 - R; wallHit(c, 0, -1, ev); }
-    if (c.z < exit.z - road / 2 + R) { c.z = exit.z - road / 2 + R; wallHit(c, 0, 1, ev); }
-  }
+  // Pressed against something: forward speed cannot exceed how fast you are really moving forward.
+  if (touched && c.speed > 0) c.speed = Math.min(c.speed, Math.max(0, c.vx * fx + c.vz * fz) + 2);
 
   if (c.crashCd > 0) c.crashCd -= DT;
   const traffic = world.traffic;
   for (let i = 0; i < traffic.length; i++) {
-    const p = trafficPos(traffic[i], t), dx = c.x - p.x, dz = c.z - p.z, d2 = dx * dx + dz * dz;
-    if (d2 > 64) continue;
-    const d = Math.sqrt(d2);
-    if (d < 4.1) {
+    const tc = traffic[i], p = trafficPos(tc, t), cdx = c.x - p.x, cdz = c.z - p.z;
+    if (cdx * cdx + cdz * cdz > 100) continue;
+    // both cars as two-circle bodies; find the closest pair
+    const tfx = tc.axis === 'x' ? tc.dir : 0, tfz = tc.axis === 'z' ? tc.dir : 0;
+    let best = 1e9, bnx = 0, bnz = 0;
+    for (const a of [AXLE, -AXLE]) for (const b of [AXLE, -AXLE]) {
+      const dx = c.x + fx * a - (p.x + tfx * b), dz = c.z + fz * a - (p.z + tfz * b), d = Math.sqrt(dx * dx + dz * dz);
+      if (d < best) { best = d; bnx = d > 0 ? dx / d : 1; bnz = d > 0 ? dz / d : 0; }
+    }
+    const contact = 2 * BODY_R;
+    if (best < contact) {
+      // separate exactly to contact, so the car never jumps
+      c.x += bnx * (contact - best); c.z += bnz * (contact - best);
+      const vn = c.vx * bnx + c.vz * bnz;
+      if (vn < 0) { c.vx -= 1.6 * vn * bnx; c.vz -= 1.6 * vn * bnz; }
       if (c.crashCd <= 0) {
         c.crashCd = 0.6;
         c.speed *= 0.35 + 0.4 * (st.armor ?? 0);
-        const nx = dx / (d || 1), nz = dz / (d || 1);
-        c.x = p.x + nx * 4.2; c.z = p.z + nz * 4.2;
-        c.vx = nx * 9; c.vz = nz * 9;
+        c.vx += bnx * 4; c.vz += bnz * 4;
         ev?.push('crash');
       }
-    } else if (d < 7.2 && c.speed > 28 && !((c.nearMiss.get(i) ?? -1) > tick) && c.crashCd <= 0) {
+    } else if (best < contact + 1.8 && c.speed > 28 && !((c.nearMiss.get(i) ?? -1) > tick) && c.crashCd <= 0) {
       c.nearMiss.set(i, tick + 120);
       c.nitro = Math.min(1, c.nitro + 0.25 * st.nitro);
       ev?.push('near');

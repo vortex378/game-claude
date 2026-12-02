@@ -3,6 +3,6 @@
 exports[`getaway runs > golden: physics has not changed (bump SIM_VERSION if this fails on purpose) 1`] = `
 {
   "car": "broadside",
-  "ticks": 1555,
+  "ticks": 1664,
 }
 `;

@@ -3,6 +3,8 @@ import {
   CATCH_DIST, ChaseSim, copInput, createDowntown, decodeReplay, encodeReplay, generateBotRun, HEAD_START_TICKS,
   NEUTRAL, encodeInput, TIME_LIMIT_TICKS, verifyChase, verifyGetaway, GetawaySim, statsOf, poseAt,
 } from '../src/index';
+/** Cop holding the brake: never leaves the start. */
+const PARKED = encodeInput(0, true, false);
 
 const world = createDowntown();
 
@@ -69,7 +71,7 @@ describe('chases', () => {
 
   it('a parked cop lets the getaway escape', () => {
     const sim = new ChaseSim(world, statsOf('vanta'), bot.track);
-    while (!sim.result) sim.step(NEUTRAL);
+    while (!sim.result) sim.step(PARKED);
     expect(sim.result).toBe('gotaway');
     expect(sim.tick).toBe(bot.ticks);
     expect(verifyChase(world, 'vanta', bot.track, sim.inputs)).toEqual({ result: 'gotaway', ticks: bot.ticks });

@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import {
-  ChaseSim, copInput, decodeReplay, encodeReplay, generateBotRun, getWorld, NEUTRAL, SIM_VERSION, statsOf,
+  ChaseSim, copInput, decodeReplay, encodeReplay, generateBotRun, getWorld, NEUTRAL, encodeInput, SIM_VERSION, statsOf,
   trackFromInputs, DEFAULT_WORLD, bountyFor, ESCAPE_ROYALTY,
 } from '@getaway/sim';
 import { buildApp } from '../src/app';
+/** Cop holding the brake: never leaves the start. */
+const PARKED = encodeInput(0, true, false);
 
 const world = getWorld(DEFAULT_WORLD)!;
 let app: FastifyInstance;
@@ -30,7 +32,7 @@ async function playChase(runId: string, pursue: boolean, car = 'vanta') {
   const r = (await app.inject({ method: 'GET', url: `/v1/runs/${runId}` })).json();
   const track = trackFromInputs(world, r.run.car, decodeReplay(r.replay, 10000)!)!;
   const sim = new ChaseSim(world, statsOf(car), track);
-  while (!sim.result) sim.step(pursue ? copInput(sim) : NEUTRAL);
+  while (!sim.result) sim.step(pursue ? copInput(sim) : PARKED);
   return { replay: encodeReplay(sim.inputs), result: sim.result };
 }
 

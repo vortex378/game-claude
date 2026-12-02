@@ -53,11 +53,31 @@ export function generateBotRun(world: World, seed: number, opts: BotOptions = {}
   if (opts.skill !== undefined) brakeK = 0.8 - 0.35 * opts.skill;
   if (opts.carId) carId = opts.carId;
   const sim = new GetawaySim(world, opts.stats ?? statsOf(carId));
-  let w = 0;
+  let w = 0, backUp = 0, lastX = sim.car.x, lastZ = sim.car.z;
   while (!sim.result) {
     const c = sim.car, tg = wp[w];
     if (dlen(tg[0] - c.x, tg[1] - c.z) < 7 && w < wp.length - 1) { w++; continue; }
-    sim.step(driveTowards(c, tg[0], tg[1], brakeK, w === wp.length - 1, true));
+    if (backUp > 0) {
+      // reverse out, steering the nose back towards the target
+      backUp--;
+      const diff = angNorm(datan2(tg[0] - c.x, tg[1] - c.z) - c.h);
+      sim.step(encodeInput(clamp(diff * 2.4, -1, 1), true, false));
+      continue;
+    }
+    // every second, check we actually moved; if not, back up and try again
+    if (sim.tick % 60 === 0 && sim.tick > 60) {
+      if (dlen(c.x - lastX, c.z - lastZ) < 6) backUp = 75;
+      lastX = c.x; lastZ = c.z;
+      if (backUp) continue;
+    }
+    // pure pursuit: aim at a point a little ahead on the road's centre line, not at the corner itself
+    const pv = w === 0 ? [world.start.x, world.start.z] : wp[w - 1], sx = tg[0] - pv[0], sz = tg[1] - pv[1], sl = dlen(sx, sz) || 1;
+    const along = Math.max(0, ((c.x - pv[0]) * sx + (c.z - pv[1]) * sz) / sl), aim = Math.min(sl, along + 16);
+    const ax = pv[0] + (sx / sl) * aim, az = pv[1] + (sz / sl) * aim;
+    const code = driveTowards(c, ax, az, brakeK, w === wp.length - 1, true);
+    // braking still looks at the real corner
+    const dist = dlen(tg[0] - c.x, tg[1] - c.z), late = w < wp.length - 1 && dist < c.speed * brakeK && c.speed > 22;
+    sim.step(late ? code | 2 : code);
   }
   if (sim.result !== 'escaped') return null;
   return { seed, carId, color, inputs: sim.inputs, ticks: sim.tick, track: sim.track };

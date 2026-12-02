@@ -3,7 +3,7 @@
  * timing, world layout). Runs are stored with the version they were recorded in,
  * and the server only matches chases against runs from the same version.
  */
-export const SIM_VERSION = 1;
+export const SIM_VERSION = 2;
 
 /** Fixed physics step: 60 ticks per second. */
 export const TICK_HZ = 60;

@@ -12,9 +12,9 @@ const FxShader = {
   vertexShader: `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
   fragmentShader: `uniform sampler2D tDiffuse;uniform float uBlur,uCA,uVig,uTime;varying vec2 vUv;
     float rnd(vec2 c){return fract(sin(dot(c,vec2(12.9898,78.233)))*43758.5453);}
-    void main(){vec2 dir=vUv-vec2(.5,.52);float d=length(dir);vec3 col=vec3(0.);float tot=0.;
-      for(int i=0;i<8;i++){float t=float(i)/7.;float w=1.-t*.55;col+=texture2D(tDiffuse,vUv-dir*uBlur*t*.09*smoothstep(.08,.5,d)).rgb*w;tot+=w;}col/=tot;
-      vec2 off=dir*uCA*(1.+uBlur*3.);col.r=mix(col.r,texture2D(tDiffuse,vUv+off).r,.7);col.b=mix(col.b,texture2D(tDiffuse,vUv-off).b,.7);
+    void main(){vec2 dir=vUv-vec2(.5,.42);float d=length(dir);vec3 col=vec3(0.);float tot=0.;
+      for(int i=0;i<8;i++){float t=float(i)/7.;float w=1.-t*.55;col+=texture2D(tDiffuse,vUv-dir*uBlur*t*.07*smoothstep(.22,.62,d)).rgb*w;tot+=w;}col/=tot;
+      vec2 off=dir*uCA*(1.+uBlur*2.)*smoothstep(.15,.5,d);col.r=mix(col.r,texture2D(tDiffuse,vUv+off).r,.7);col.b=mix(col.b,texture2D(tDiffuse,vUv-off).b,.7);
       col*=mix(1.,smoothstep(1.05,.28,d),uVig);col+=(rnd(vUv*vec2(1231.,737.)+fract(uTime))-.5)*.022;gl_FragColor=vec4(col,1.);}`,
 };
 

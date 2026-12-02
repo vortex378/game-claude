@@ -47,6 +47,9 @@ head.target.position.set(0, 0, 24);
 const copFlash = new THREE.PointLight(0xff2030, 0, 20, 1.8);
 copFlash.position.set(0, 3, 0);
 const tailGlow = new THREE.PointLight(0xff1020, 1.2, 7, 2);
+/** Soft key light riding above and behind your car so it never disappears into the night. */
+const carKey = new THREE.PointLight(0xc8d8ff, 6, 14, 1.4);
+carKey.position.set(0, 4, -3);
 tailGlow.position.set(0, 0.6, -3.2);
 
 let post: Post;
@@ -126,7 +129,7 @@ function setPlayerCar(cop: boolean): void {
   if (playerCar) scene.remove(playerCar);
   playerCar = buildCar(save.car, paintOf(save.car));
   if (cop) addLightbar(playerCar);
-  playerCar.add(head, head.target, tailGlow);
+  playerCar.add(head, head.target, tailGlow, carKey);
   if (cop) playerCar.add(copFlash);
   scene.add(playerCar);
 }
@@ -135,7 +138,20 @@ function setGhost(carId: string | null, color: string): void {
   ghostCar = carId ? buildCar(CARS[carId] ? carId : 'vanta', color, { ghost: true }) : null;
   if (ghostCar) scene.add(ghostCar);
 }
-const placeCar = (car: THREE.Object3D, p: Pose): void => { car.position.set(p.x, 0, p.z); car.rotation.y = p.h; };
+/** Kerb height under a point: sidewalks are 28 cm up, roads and plazas at ground level. */
+function groundAt(x: number, z: number): number {
+  const { rc, road, block, nb, plazas } = world, pitch = block + road;
+  const i = Math.floor((x - rc(0) - road / 2) / pitch), j = Math.floor((z - rc(0) - road / 2) / pitch);
+  if (i < 0 || j < 0 || i >= nb || j >= nb || plazas.has(i + ',' + j)) return 0;
+  const lx = x - (rc(i) + road / 2), lz = z - (rc(j) + road / 2);
+  return lx > 0.2 && lx < block - 0.2 && lz > 0.2 && lz < block - 0.2 ? 0.28 : 0;
+}
+const placeCar = (car: THREE.Object3D, p: Pose): void => {
+  const y = groundAt(p.x, p.z), u = car.userData as { gy?: number };
+  u.gy = u.gy === undefined ? y : u.gy + (y - u.gy) * 0.35;
+  car.position.set(p.x, u.gy, p.z);
+  car.rotation.y = p.h;
+};
 
 /* ---------------- small UI helpers ---------------- */
 function msg(text: string, sub: string, color = 'var(--pink)'): void {
@@ -583,16 +599,16 @@ document.addEventListener('visibilitychange', () => {
 /* ---------------- camera ---------------- */
 function snapCamera(c: Pose): void {
   const f = new THREE.Vector3(Math.sin(c.h), 0, Math.cos(c.h));
-  camPos.set(c.x, 0, c.z).addScaledVector(f, -7.4).setY(2.6);
-  camLook.set(c.x, 1, c.z).addScaledVector(f, 8);
+  camPos.set(c.x, 0, c.z).addScaledVector(f, -5.6).setY(1.95);
+  camLook.set(c.x, 0.95, c.z).addScaledVector(f, 6.5);
   camera.position.copy(camPos);
   camera.lookAt(camLook);
 }
 const bigSolids = world.solids.filter((b) => b.x1 - b.x0 > 20);
 function followCamera(c: CarState, dt: number): void {
-  const f = new THREE.Vector3(Math.sin(c.h), 0, Math.cos(c.h)), portrait = camera.aspect < 1, back = portrait ? 8.6 : 7.2, upY = portrait ? 3.3 : 2.4;
+  const f = new THREE.Vector3(Math.sin(c.h), 0, Math.cos(c.h)), portrait = camera.aspect < 1, back = portrait ? 8.6 : 5.6, upY = portrait ? 3.3 : 1.95;
   const vdir = Math.hypot(c.vx, c.vz) > 3 ? new THREE.Vector3(c.vx, 0, c.vz).normalize() : f;
-  const mixd = f.clone().multiplyScalar(0.6).add(vdir.clone().multiplyScalar(0.4)).normalize();
+  const mixd = f.clone().multiplyScalar(0.75).add(vdir.clone().multiplyScalar(0.25)).normalize();
   const want = new THREE.Vector3(c.x, 0, c.z).addScaledVector(mixd, -back).setY(upY);
   camPos.lerp(want, 1 - Math.exp(-dt * 8));
   // keep the camera out of buildings
@@ -605,9 +621,9 @@ function followCamera(c: CarState, dt: number): void {
     camPos.x = c.x + (camPos.x - c.x) * safe; camPos.z = c.z + (camPos.z - c.z) * safe;
     camPos.y = Math.max(camPos.y, upY + 2.5 * (1 - safe));
   }
-  camLook.lerp(new THREE.Vector3(c.x, 1.1, c.z).addScaledVector(f, portrait ? 10 : 8), 1 - Math.exp(-dt * 10));
+  camLook.lerp(new THREE.Vector3(c.x, 0.95, c.z).addScaledVector(f, portrait ? 10 : 6.5), 1 - Math.exp(-dt * 10));
   camera.position.copy(camPos);
-  const fast = Math.max(0, (c.speed - 45) / 30);
+  const fast = Math.max(0, (c.speed - 45) / 30) * 0.5;
   if (shake > 0 || fast > 0) {
     const s = shake + fast * 0.06;
     camera.position.x += (Math.random() - 0.5) * s; camera.position.y += (Math.random() - 0.5) * s;
@@ -616,7 +632,7 @@ function followCamera(c: CarState, dt: number): void {
   camera.lookAt(camLook);
   roll += ((c.drift ? -c.steerS * 0.06 : -c.steerS * 0.025) - roll) * Math.min(1, dt * 5);
   camera.rotateZ(roll);
-  const base = portrait ? 72 : 58, boost = c.boostT > 0 ? 14 : 0, tgt = base + Math.min(1.3, c.speed / 50) * 12 + boost;
+  const base = portrait ? 72 : 52, boost = c.boostT > 0 ? 9 : 0, tgt = base + Math.min(1.3, Math.abs(c.speed) / 50) * 8 + boost;
   fovNow += (tgt - fovNow) * Math.min(1, dt * 4);
   camera.fov = fovNow;
   camera.updateProjectionMatrix();
@@ -727,7 +743,7 @@ function frame(now: number): void {
       copFlash.intensity = 8;
       sirenTick(t);
     } else $('tVal').textContent = t.toFixed(1);
-    $('spd').textContent = String(Math.round(c.speed * KMH));
+    $('spd').textContent = String(Math.round(Math.hypot(c.vx, c.vz) * KMH));
     $('nitroFill').style.height = Math.round(c.nitro * 100) + '%';
     $('nitroBtn').classList.toggle('ready', c.nitro >= 1);
     minimap.draw(c, g, sim instanceof ChaseSim);
@@ -785,4 +801,7 @@ requestAnimationFrame(frame);
   bountyFor,
   /** Only with ?e2e in the URL: end the current race as a loss, so tests can reach the result screen quickly. */
   e2eFinish: new URLSearchParams(location.search).has('e2e') ? () => { if (state === 'drive') finish(true); } : undefined,
+  /** Only with ?e2e: move your car (to test collisions against what is drawn). */
+  e2eTeleport: new URLSearchParams(location.search).has('e2e') ? (x: number, z: number, h: number) => { if (sim) Object.assign(sim.car, { x, z, h, vx: 0, vz: 0, speed: 0 }); } : undefined,
+  world,
 };

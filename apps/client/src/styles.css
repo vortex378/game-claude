@@ -147,10 +147,10 @@ button:focus-visible{outline:2px solid var(--cyan);outline-offset:3px}
 #nitroBtn span{position:relative}
 #nitroBtn.ready{box-shadow:0 0 18px rgba(34,230,255,.8);animation:ready 1s ease-in-out infinite}
 @keyframes ready{50%{box-shadow:0 0 32px rgba(34,230,255,1)}}
-.speedo{position:absolute;bottom:var(--sb);left:50%;transform:translateX(-50%);text-align:center;text-shadow:0 2px 12px #000;pointer-events:none}
-.speedo>b{font-size:44px;font-style:italic;font-variant-numeric:tabular-nums;line-height:1}
+.speedo{position:absolute;right:var(--sr);bottom:calc(var(--sb) + clamp(98px,30vh,128px));text-align:right;text-shadow:0 2px 12px #000;pointer-events:none}
+.speedo>b{font-size:38px;font-style:italic;font-variant-numeric:tabular-nums;line-height:1}
 .speedo>span{display:block;font-size:11px;color:var(--muted)}
-.dmg{display:block;width:90px;height:4px;margin:4px auto 0;border-radius:2px;background:rgba(255,255,255,.12);overflow:hidden}
+.dmg{display:block;width:90px;height:4px;margin:4px 0 0 auto;border-radius:2px;background:rgba(255,255,255,.12);overflow:hidden}
 .dmg b{display:block;height:100%;width:100%;background:linear-gradient(90deg,#ff3355,#ffb020,#3dff9a)}
 #msg{position:absolute;left:0;right:0;top:26%;text-align:center;pointer-events:none}
 #msg .m{display:inline-block;font-size:clamp(40px,14vh,72px);font-weight:700;font-style:italic;color:#fff;text-shadow:0 0 12px var(--c,var(--pink)),0 0 34px var(--c,var(--pink));animation:pop .9s ease-out forwards}
