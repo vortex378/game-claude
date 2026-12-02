@@ -35,6 +35,10 @@ export const FacadeMaterial = new THREE.ShaderMaterial({
         else if(style<2.5){cw=3.1;fh=3.05;wx=.24;wy0=.3;wy1=.16;wall=vec3(.15,.13,.115);litP=.46;}
         else{cw=2.3;fh=3.25;wx=.28;wy0=.32;wy1=.2;wall=vec3(.19,.075,.055);litP=.5;}
         wall*=.75+.5*h1(vec2(seed,3.1));
+        // per-building paint: concrete, cream, terracotta, sage, slate
+        float pick=h2(vec2(seed,9.7));
+        vec3 tint=pick<.2?vec3(1.):pick<.4?vec3(1.25,1.12,.9):pick<.6?vec3(1.35,.85,.7):pick<.8?vec3(.9,1.15,.95):vec3(.85,.95,1.25);
+        if(style>.5)wall*=tint;
         vec2 g=vec2(u/cw,v/fh),cell=floor(g),f=fract(g),cid=floor(cell+vec2(seed*37.,seed*13.)+.5);
         float street=exp(-max(v-4.,0.)/9.);
         vec3 amb=vec3(.045,.055,.095)+vec3(1.,.58,.3)*street*.45;

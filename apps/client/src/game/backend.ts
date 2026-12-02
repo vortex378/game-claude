@@ -29,7 +29,7 @@ export interface Backend {
 
 class LocalBackend implements Backend {
   readonly online = false;
-  profile: Profile = { name: 'You', cash: save.local.cash };
+  profile: Profile = { name: 'You', cash: save.career.coins };
   private bots: (BotRun & { name: string; id: string })[] = [];
 
   constructor() {
@@ -78,15 +78,15 @@ class LocalBackend implements Backend {
     let payout = 0, counted = false;
     const botIdx = this.bots.findIndex((b) => b.id === runId);
     if (v.result === 'busted' && !own && !l.paid.includes(runId)) {
-      payout = bountyFor(run.escapes); l.cash += payout; l.paid.push(runId); counted = true;
+      payout = bountyFor(run.escapes); save.career.coins += payout; l.paid.push(runId); counted = true;
     } else if (v.result === 'gotaway' && !own && !l.escaped.includes(runId)) {
       l.escaped.push(runId); counted = true;
       if (botIdx >= 0) l.botEscapes[botIdx] = (l.botEscapes[botIdx] ?? 0) + 1;
     }
     persist();
-    this.profile.cash = l.cash;
+    this.profile.cash = save.career.coins;
     const after = this.all().find((r) => r.id === runId)!;
-    return { result: v.result, payout, counted, bounty: after.bounty, escapes: after.escapes, cash: l.cash };
+    return { result: v.result, payout, counted, bounty: after.bounty, escapes: after.escapes, cash: save.career.coins };
   }
 }
 

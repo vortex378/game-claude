@@ -14,6 +14,12 @@ in the game** (it is shown in the garage and in Settings).
 Zuujis free game assets, public domain (CC0). The asset pack states the models
 were generated with AI ("Created by Codex for Zuujis").
 
+**Story legends** (Rotary 91, Sterrato HF, Allrad S1, Apex 23, Lowline 40,
+Touring 87, Langheck 70, Endura 00, Venturi 82, Champion 88)
+Original fictional cars made for this game, inspired by the history of real
+racing cars. No manufacturer names, logos or designs are used. Prototype
+bodies are generated in code.
+
 ## Fonts
 
 Chakra Petch by Cadson Demak, SIL Open Font License 1.1, via Fontsource.

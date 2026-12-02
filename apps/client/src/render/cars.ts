@@ -3,6 +3,7 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { CARS, type CarSpec } from '@getaway/sim';
 import { GLOW } from './textures';
+import { buildProcCar } from './procCar';
 
 const LOADER = new GLTFLoader();
 LOADER.setMeshoptDecoder(MeshoptDecoder);
@@ -25,6 +26,7 @@ interface Kind {
 const KIND: Record<CarSpec['kind'], Kind> = {
   concept: { wheels: ['WheelFrontL', 'WheelFrontR', 'WheelRearL', 'WheelRearR'], paint: (n) => /^Paint 1/.test(n), glass: (n) => n === 'Glass', head: (n) => n === 'Headlight', tail: (n) => n === 'Brakelight', signal: (n) => n === 'Signallight', pads: true },
   z: { wheels: ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'], paint: (n) => n === 'paint', glass: (n) => n === 'glass', head: (n) => n === 'headlight', tail: (n) => n === 'taillight', signal: (n) => n === 'signal', pads: false },
+  proc: { wheels: ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'], paint: (n) => n === 'paint', glass: (n) => n === 'glass', head: (n) => n === 'headlight', tail: (n) => n === 'taillight', signal: (n) => n === 'signal', pads: false },
 };
 
 export interface CarModel {
@@ -74,6 +76,12 @@ const PENDING: Record<string, Promise<CarModel | null>> = {};
 /** Loads a car's model once; resolves null (and logs) if it fails, so the game can use a stand-in. */
 export function loadCar(id: string, onProgress?: (e: ProgressEvent) => void): Promise<CarModel | null> {
   if (MODELS[id]) return Promise.resolve(MODELS[id]);
+  const spec = CARS[id];
+  if (spec.file.startsWith('proc:')) {
+    // Prototype legend body built in code (swap in a real model by changing `file`; see docs/MODELS.md).
+    MODELS[id] = prepareModel(buildProcCar(spec.file.slice(5), 11 - (spec.chapter ?? 10)), 'proc');
+    return Promise.resolve(MODELS[id]);
+  }
   return (PENDING[id] ??= loadGLTF(CARS[id].file, onProgress)
     .then((g) => (MODELS[id] = prepareModel(g.scene, CARS[id].kind)))
     .catch((e) => { console.warn('Car model failed to load', id, e); delete PENDING[id]; return null; }));
@@ -119,8 +127,8 @@ export function buildCar(id: string, color: string, { ghost = false } = {}): THR
   const sh = new THREE.Mesh(new THREE.PlaneGeometry(M.size.x * 1.05, M.size.z * 1.12), new THREE.MeshBasicMaterial({ map: GLOW, color: 0x000000, transparent: true, opacity: 0.85, depthWrite: false }));
   sh.rotation.x = -Math.PI / 2; sh.position.set(0, 0.03, M.cz); g.add(sh);
   if (ghost) {
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 90, 12, 1, true), new THREE.MeshBasicMaterial({ color: new THREE.Color(2, 0.2, 0.7), transparent: true, opacity: 0.07, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, side: THREE.DoubleSide }));
-    beam.position.y = 45; g.add(beam);
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 90, 10, 1, true), new THREE.MeshBasicMaterial({ color: new THREE.Color(2, 0.2, 0.7), transparent: true, opacity: 0.05, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, side: THREE.DoubleSide }));
+    beam.position.y = 48; g.add(beam);
   }
   const rig: CarRig = { wheels, flames, paint, under, id, wheelR: M.wheelR, rear: M.rear, top: M.top, cz: M.cz };
   g.userData = rig;

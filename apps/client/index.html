@@ -11,41 +11,61 @@
   <canvas id="c"></canvas>
   <div id="fxLayer" class="layer" style="pointer-events:none"></div>
 
+  <!-- main menu (landscape) -->
   <div id="menu" class="layer pad" hidden>
-    <div class="topbar"><div class="cash" id="cash">$0</div><button class="chip" id="netChip" hidden>Offline</button><button class="chip" id="setBtn">Settings</button></div>
-    <div class="brand"><div class="logo">GETAWAY</div><div class="tag">Your escape becomes their chase.</div></div>
-    <div class="menu-bottom">
-      <button class="carline" id="garageBtn"><span class="sw" id="carSw"></span><span><b id="carName">Vanta GT</b><br><span id="carCls">Your car</span></span><em>Garage</em></button>
-      <button class="big rob" id="robBtn"><span>Drive a getaway<small>Escape the city. Your run goes on the Most Wanted board.</small></span><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
-      <button class="big cop" id="copBtn"><span>Chase a getaway<small>Catch a recorded run before it escapes.</small></span><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
-      <div class="wanted"><h2>Most Wanted <span>Bounty</span></h2><div id="wlist"></div></div>
-      <div class="note" id="note"></div>
+    <div class="m-left">
+      <div class="brand"><div class="logo">GETAWAY</div><div class="tag">Legends of the night streets</div></div>
+      <div class="m-modes">
+        <button class="mode career" id="careerBtn"><b>Story</b><span id="careerSub">Chapter 1</span></button>
+        <button class="mode rob" id="robBtn"><b>Getaway</b><span>Set a run for the Most Wanted board</span></button>
+        <button class="mode cop" id="copBtn"><b>Chase</b><span>Catch a player's getaway for the bounty</span></button>
+      </div>
+    </div>
+    <div class="m-right">
+      <div class="topbar">
+        <div class="wallet"><span class="coin"></span><b id="coins">0</b></div>
+        <div class="wallet tok" title="Upgrade tokens"><span class="bolt"></span><b id="tokens">0</b></div>
+        <button class="chip" id="netChip" hidden>Offline</button>
+        <button class="chip" id="setBtn" aria-label="Settings">Settings</button>
+      </div>
+      <button class="carline" id="garageBtn"><span class="sw" id="carSw"></span><span><b id="carName">Car</b><span id="carCls"></span></span><em>Garage</em></button>
+      <div class="chests" id="chests"></div>
     </div>
   </div>
 
+  <!-- story -->
+  <div id="career" class="layer pad" hidden>
+    <div class="bar"><button class="chip" id="cBack">Back</button><h1>Story</h1><div class="wallet"><span class="coin"></span><b class="coinsMirror">0</b></div></div>
+    <div class="chapters" id="chapters"></div>
+  </div>
+
+  <!-- garage -->
   <div id="garage" class="layer pad" hidden>
-    <div class="ghead"><button class="chip" id="gBack">Back</button><h1>Garage</h1><span id="gCount"></span></div>
-    <div class="gpanel">
-      <div class="gname"><button class="arrow" id="gPrev" aria-label="Previous car">&lsaquo;</button><div><b id="gName"></b><span id="gDesc"></span></div><button class="arrow" id="gNext" aria-label="Next car">&rsaquo;</button></div>
-      <div class="stats" id="gStats"></div>
-      <div class="paints" id="gPaints"></div>
-      <button class="btn p" id="gPick">Drive this car</button>
-      <div class="credit" id="gCredit"></div>
+    <div class="g-top"><button class="chip" id="gBack">Back</button><div class="wallet"><span class="coin"></span><b class="coinsMirror">0</b></div><div class="wallet tok"><span class="bolt"></span><b class="tokensMirror">0</b></div></div>
+    <div class="g-name"><button class="arrow" id="gPrev" aria-label="Previous car">&lsaquo;</button><div><b id="gName"></b><span id="gTag"></span></div><button class="arrow" id="gNext" aria-label="Next car">&rsaquo;</button></div>
+    <div class="g-panel">
+      <div class="tabs" role="tablist"><button data-tab="tune" aria-selected="true">Upgrade</button><button data-tab="paint" aria-selected="false">Paint</button><button data-tab="info" aria-selected="false">Info</button></div>
+      <div class="g-body" id="gBody"></div>
+      <div class="g-foot" id="gFoot"></div>
     </div>
   </div>
 
+  <!-- race HUD -->
   <div id="hud" class="layer" hidden>
-    <div class="tl"><button class="pbtn" id="pauseBtn" aria-label="Pause">II</button><div class="timer"><span id="tLabel">Time</span><b id="tVal">0.0</b></div></div>
+    <div class="tl"><button class="pbtn" id="pauseBtn" aria-label="Pause">II</button><div class="timer"><span id="tLabel">Time</span><b id="tVal">0.0</b></div><div class="timer goal" id="goal" hidden><span id="goalLabel">Target</span><b id="goalVal">0.0</b></div></div>
     <canvas id="mini" width="224" height="224"></canvas>
     <div id="target" hidden><b id="tgtDist">0 m</b><span id="tgtSub"></span></div>
-    <div class="zones" id="zones"><div>Hold to steer left</div><div>Hold to steer right</div></div>
     <div id="drift">Drift</div>
-    <div class="bottom"><div class="speed"><b id="spd">0</b><span>km/h</span></div><button id="nitroBtn"><i id="nitroFill"></i><span>Nitro</span></button><div class="speed" style="visibility:hidden"><b>000</b></div></div>
+    <div class="pedals left"><button class="pedal" id="stL" aria-label="Steer left">&#9664;</button><button class="pedal" id="stR" aria-label="Steer right">&#9654;</button></div>
+    <div class="pedals right"><button class="pedal brake" id="brk" aria-label="Brake and drift">BRAKE</button><button id="nitroBtn"><i id="nitroFill"></i><span>NITRO</span></button></div>
+    <div class="speedo"><b id="spd">0</b><span>km/h</span><i class="dmg"><b id="dmgBar"></b></i></div>
     <div id="msg"></div>
   </div>
 
   <div id="sheet" class="layer" hidden></div>
-  <div id="busy" hidden>Loading car…</div>
+  <div id="chestFx" class="layer" hidden></div>
+  <div id="busy" hidden>Loading…</div>
+  <div id="rotate"><div><svg viewBox="0 0 48 48" width="64" height="64" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="14" y="4" width="20" height="40" rx="3"/><path d="M40 30a16 16 0 0 1-16 14M8 18A16 16 0 0 1 24 4"/></svg><p>Turn your phone sideways to play</p></div></div>
   <div id="loading">Loading the city…</div>
 </div>
 <script type="module" src="/src/main.ts"></script>

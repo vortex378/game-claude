@@ -60,7 +60,7 @@ const LEGENDS: [string, string, CarSpec['cls'], string, string, string, [number,
   ['champion88', 'Champion 88', 'S+', 'proc:f1-88', '#f7f7f7', 'Fifteen wins from sixteen. Low, turbocharged and the benchmark every legend is measured against.', [1.14, 1.22, 1.14]],
 ];
 LEGENDS.forEach(([id, name, cls, file, color, desc, [speed, handling, nitro]], i) => {
-  CARS[id] = { id, name, cls, file, kind: 'proc', color, desc, credit: 'original', chapter: i + 1, stats: { speed, handling, nitro } };
+  CARS[id] = { id, name, cls, file, kind: file.startsWith('proc:') ? 'proc' : 'z', color, desc, credit: 'original', chapter: i + 1, stats: { speed, handling, nitro } };
 });
 export const LEGEND_IDS = LEGENDS.map((l) => l[0]);
 export const CAR_IDS = Object.keys(CARS);

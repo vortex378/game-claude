@@ -1,6 +1,6 @@
-import { isCarId } from '@getaway/sim';
+import { isCarId, noUpgrades, type ChestKind, type Upgrades } from '@getaway/sim';
 
-/** Everything stored on the device. Offline progress lives in `local`. */
+/** Everything stored on the device. */
 export interface LocalRun { id: string; car: string; color: string; ticks: number; replay: string; escapes: number; catches: number; created: number }
 export interface Save {
   car: string;
@@ -10,30 +10,39 @@ export interface Save {
   seenControls: boolean;
   /** Server session token (online play). */
   token: string | null;
-  local: {
-    cash: number;
-    runs: LocalRun[];
-    /** Escape counts for the offline test drivers, by bot index. */
-    botEscapes: number[];
-    /** Run ids this device has already been paid for / counted an escape on. */
-    paid: string[];
-    escaped: string[];
+  /** Story progress and the garage. Kept on the device for now. */
+  career: {
+    coins: number;
+    tokens: number;
+    owned: string[];
+    upgrades: Record<string, Upgrades>;
+    /** Car condition 0..100. */
+    condition: Record<string, number>;
+    /** Best stars per story event id. */
+    stars: Record<string, number>;
+    chests: { id: number; kind: ChestKind }[];
+    chestSeq: number;
+    /** Rare paints won from chests. */
+    paints: string[];
   };
+  /** Offline Most Wanted board. */
+  local: { runs: LocalRun[]; botEscapes: number[]; paid: string[]; escaped: string[] };
 }
 
-const KEY = 'getaway-save-v1';
+const KEY = 'getaway-save-v2';
 const defaults = (): Save => ({
-  car: 'vanta', colors: {}, quality: null, sound: true, seenControls: false, token: null,
-  local: { cash: 0, runs: [], botEscapes: [14, 9, 6, 4, 2, 1], paid: [], escaped: [] },
+  car: 'skipjack', colors: {}, quality: null, sound: true, seenControls: false, token: null,
+  career: { coins: 600, tokens: 1, owned: ['skipjack'], upgrades: {}, condition: {}, stars: {}, chests: [{ id: 1, kind: 'bronze' }], chestSeq: 1, paints: [] },
+  local: { runs: [], botEscapes: [14, 9, 6, 4, 2, 1], paid: [], escaped: [] },
 });
 
 function load(): Save {
   const d = defaults();
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Save> | null;
-    if (s && typeof s === 'object') Object.assign(d, s, { local: { ...d.local, ...(s.local ?? {}) } });
+    if (s && typeof s === 'object') Object.assign(d, s, { career: { ...d.career, ...(s.career ?? {}) }, local: { ...d.local, ...(s.local ?? {}) } });
   } catch { /* private mode or corrupt: start fresh */ }
-  if (!isCarId(d.car)) d.car = 'vanta';
+  if (!isCarId(d.car) || !d.career.owned.includes(d.car)) d.car = d.career.owned[0] ?? 'skipjack';
   return d;
 }
 
@@ -41,3 +50,5 @@ export const save: Save = load();
 export function persist(): void {
   try { localStorage.setItem(KEY, JSON.stringify(save)); } catch { /* storage full or blocked */ }
 }
+export const upgradesOf = (id: string): Upgrades => (save.career.upgrades[id] ??= noUpgrades());
+export const conditionOf = (id: string): number => save.career.condition[id] ?? 100;

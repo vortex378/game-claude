@@ -1,6 +1,11 @@
 # GETAWAY
 
-**Your escape becomes their chase.** A street racer for phones where every getaway
+**Legends of the night streets.** A landscape street racer for phones with a
+story mode: win ten chapters to earn ten legendary race cars (fictional cars
+inspired by racing history), earn coins every race, open chests, upgrade engine,
+tires, turbo, nitro and armor, and repair the damage you take.
+
+**Your escape becomes their chase.** In Most Wanted, every getaway
 you drive is recorded and becomes a target for other players. Cops who fail to
 catch it raise its bounty, and you earn while you sleep. Cops who catch it collect.
 
@@ -19,7 +24,7 @@ catch it raise its bounty, and you earn while you sleep. Cops who catch it colle
 | `packages/sim` | Deterministic driving simulation shared by the app and the server: physics, city layout, replays, run verification, AI drivers. |
 | `apps/server` | Game server (Fastify + SQLite): guest accounts, run and chase submission, bounties, Most Wanted board. |
 | `apps/client` | The game (three.js + Vite), packaged for iOS and Android with Capacitor (`android/`, `ios/`). |
-| `docs/` | [Architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md). |
+| `docs/` | [Architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md), [car model spec](docs/MODELS.md). |
 | `CREDITS.md` | Third-party assets and their licences. |
 
 ## Run it

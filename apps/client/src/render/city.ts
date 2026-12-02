@@ -28,7 +28,8 @@ const emissive = (r: number, g: number, b: number) => new THREE.MeshBasicMateria
 export function buildCity(world: World): City {
   const { rc, nb, road, block, half, plazas, exit } = world;
   const r = mulberry32(4242);
-  const blds: THREE.BufferGeometry[] = [], bands: THREE.BufferGeometry[] = [], roofs: THREE.BufferGeometry[] = [], tanks: THREE.BufferGeometry[] = [];
+  const blds: THREE.BufferGeometry[] = [], bands: THREE.BufferGeometry[] = [], roofs: THREE.BufferGeometry[] = [], tanks: THREE.BufferGeometry[] = [], ledges: THREE.BufferGeometry[] = [];
+  const trees: [number, number, number][] = [];
   const crowns: [number, number, number, number, number][] = [];
   const blinkers: THREE.Mesh[] = [];
   const billboardSpots: { x: number; z: number; w: number; d: number; h: number }[] = [];
@@ -76,6 +77,10 @@ export function buildCity(world: World): City {
       continue;
     }
     const s = new THREE.BoxGeometry(block, 0.28, block); s.translate(cx, 0.14, cz); walks.push(s);
+    // street trees along the kerbs, gaps near the corners
+    for (let t = -block / 2 + 9; t <= block / 2 - 9; t += 12) {
+      for (const [tx, tz] of [[cx + t, z0 + 1.6], [cx + t, z1 - 1.6], [x0 + 1.6, cz + t], [x1 - 1.6, cz + t]]) if (r() < 0.8) trees.push([tx, tz, 0.8 + r() * 0.5]);
+    }
     for (const [w, d, x, z] of [[block, 0.5, cx, z0 + 0.25], [block, 0.5, cx, z1 - 0.25], [0.5, block, x0 + 0.25, cz], [0.5, block, x1 - 0.25, cz]]) {
       const c = new THREE.BoxGeometry(w, 0.32, d); c.translate(x, 0.16, z); curbs.push(c);
     }
@@ -119,6 +124,12 @@ export function buildCity(world: World): City {
           const lg = new THREE.BoxGeometry(2.6, 2.1, 2.6); lg.translate(x - w * 0.22, h + 1.05, z + d * 0.2); roofs.push(lg);
         }
         const rim = new THREE.BoxGeometry(w + 0.4, 0.8, d + 0.4); rim.translate(x, h + 0.4, z); roofs.push(rim);
+        // floor ledges every two storeys give the walls depth and shadow lines
+        const fh = style === 1 ? 3.7 : style === 2 ? 3.05 : 3.25;
+        for (let y = fh * 2 + 0.05; y < h - 2; y += fh * 2) {
+          const l = new THREE.BoxGeometry(w + 0.5, 0.28, d + 0.5); l.translate(x, y, z); ledges.push(l);
+        }
+        const cor = new THREE.BoxGeometry(w + 0.9, 0.5, d + 0.9); cor.translate(x, h - 0.25, z); ledges.push(cor);
       }
       if (r() < 0.4) signSpots.push({ x, z, w, d, h: Math.min(h, 40) });
       if (billboardSpots.length < 4 && h > 45 && h < 120 && r() < 0.3) billboardSpots.push({ x, z, w, d, h: Math.min(h, 60) });
@@ -130,6 +141,20 @@ export function buildCity(world: World): City {
     blds.push(bldBox(w, h, w, Math.cos(ang) * dist, 0, Math.sin(ang) * dist, r() * 100, r() < 0.5 ? 0 : (r() < 0.6 ? 1 : 2)));
   }
   scene.add(new THREE.Mesh(mergeGeometries(blds), FacadeMaterial));
+  if (ledges.length) scene.add(new THREE.Mesh(mergeGeometries(ledges), new THREE.MeshStandardMaterial({ color: 0x6d6a66, roughness: 0.8, metalness: 0.05 })));
+  // trees: trunk + two foliage lobes, instanced
+  {
+    const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.12, 0.18, 2.6, 6).translate(0, 1.3, 0), new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 0.9 }), trees.length);
+    const leafG = mergeGeometries([new THREE.IcosahedronGeometry(1.5, 1).translate(0, 3.6, 0), new THREE.IcosahedronGeometry(1.1, 1).translate(0.5, 4.6, 0.2)]);
+    const leaves = new THREE.InstancedMesh(leafG, new THREE.MeshStandardMaterial({ color: 0x1e3a22, roughness: 0.95, emissive: 0x08140a, flatShading: true }), trees.length);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
+    trees.forEach(([x, z, s], i) => {
+      q.setFromAxisAngle(Y, (x * 13 + z * 7) % 6.28);
+      m.compose(v.set(x, 0.28, z), q, sc.set(s, s, s));
+      trunk.setMatrixAt(i, m); leaves.setMatrixAt(i, m);
+    });
+    scene.add(trunk, leaves);
+  }
 
   // glowing crowns on towers
   const crownG: THREE.BufferGeometry[] = [];

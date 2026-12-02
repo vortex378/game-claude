@@ -1,62 +1,85 @@
-// Browser smoke test: boots the built game at phone size, visits every screen,
-// drives a getaway and starts a chase, and fails on any console error.
-// Usage: node e2e/smoke.cjs <url> <screenshot dir> [high|low]
+// Browser smoke test (landscape phone): menu, chest opening, garage upgrades,
+// story screen, a story race to its result, a Most Wanted getaway and chase.
+// Fails on any console error. Usage: node e2e/smoke.cjs <url> <screenshot dir> [high|low]
 const { chromium } = require('playwright');
 const path = require('path');
 
 (async () => {
   const [url, out, quality = 'high'] = process.argv.slice(2);
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-  const page = await (await browser.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 1 })).newPage();
+  const page = await (await browser.newContext({ viewport: { width: 844, height: 390 }, deviceScaleFactor: 1, hasTouch: true })).newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
   const shot = (n) => page.screenshot({ path: path.join(out, n + '.png') });
-  const g = (expr) => page.evaluate(expr);
+  const g = (fn) => page.evaluate(fn);
+  const waitState = (s) => page.waitForFunction((s) => window.__getaway && window.__getaway.state === s, s, { timeout: 180000 });
 
-  await page.addInitScript((q) => localStorage.setItem('getaway-save-v1', JSON.stringify({ quality: q, seenControls: true })), quality);
-  await page.goto(url);
-  await page.waitForFunction(() => window.__getaway && window.__getaway.state === 'menu', null, { timeout: 180000 });
-  await page.waitForFunction(() => window.__getaway.board.length > 0, null, { timeout: 30000 });
+  await page.addInitScript((q) => { if (!localStorage.getItem('getaway-save-v2')) localStorage.setItem('getaway-save-v2', JSON.stringify({ quality: q, seenControls: true })); }, quality);
+  await page.goto(url + (url.includes('?') ? '&' : '?') + 'e2e');
+  await waitState('menu');
   await page.waitForTimeout(2500);
-  await shot('1-menu');
-  console.log('online', await g(() => window.__getaway.online), 'board', await g(() => window.__getaway.board.length));
+  await shot('01-menu');
 
-  // garage: all cars
-  await page.click('#garageBtn');
-  for (let k = 0; k < 7; k++) {
-    await page.waitForFunction(() => !/Loading/.test(document.querySelector('#gDesc').textContent), null, { timeout: 120000 });
-    await page.waitForTimeout(800);
-    await shot('2-garage-' + k);
-    await page.click('#gNext');
-  }
-  await page.click('#gBack');
+  // chest
+  const coins0 = await g(() => window.__getaway.career.coins);
+  await page.click('[data-chest]', { force: true });
+  await page.waitForTimeout(400);
+  await shot('02-chest');
+  for (let i = 0; i < 3; i++) { await page.click('.big-chest', { force: true }); await page.waitForTimeout(260); }
   await page.waitForTimeout(500);
+  await shot('03-chest-burst');
+  await page.waitForTimeout(1600);
+  await shot('04-chest-rewards');
+  await page.click('#chestFx .btn', { force: true });
+  const coins1 = await g(() => window.__getaway.career.coins);
+  console.log('chest coins', coins0, '->', coins1);
 
-  // getaway: hold accelerate (automatic) and steer a little
-  await page.click('#robBtn');
-  await page.waitForFunction(() => window.__getaway.state === 'drive', null, { timeout: 60000 });
-  await page.waitForTimeout(2500);
-  await shot('3-drive');
-  await page.keyboard.down('ArrowRight'); await page.keyboard.down('Space');
-  await page.waitForTimeout(900);
-  await shot('4-drift');
-  await page.keyboard.up('ArrowRight'); await page.keyboard.up('Space');
-  const s = await g(() => ({ tick: window.__getaway.sim.tick, speed: window.__getaway.sim.car.speed, traffic: window.__getaway.trafficDrawn }));
-  console.log('getaway', JSON.stringify(s));
-  await page.click('#pauseBtn');
+  // garage: buy an engine upgrade
+  await page.click('#garageBtn');
+  await waitState('garage');
+  await page.waitForTimeout(1200);
+  await shot('05-garage');
+  await page.click('[data-up="engine"]');
+  const lvl = await g(() => window.__getaway.career.upgrades.skipjack.engine);
+  console.log('engine level', lvl, 'coins', await g(() => window.__getaway.career.coins));
+  for (let k = 0; k < 8; k++) await page.click('#gNext');
+  await page.waitForTimeout(1200);
+  await shot('06-garage-legend');
+  await page.click('[data-tab="paint"]');
   await page.waitForTimeout(300);
-  await shot('5-pause');
-  await page.click('[data-act="quit"]');
+  await shot('07-garage-paint');
+  await page.click('#gBack');
+
+  // story
+  await page.click('#careerBtn');
+  await waitState('career');
+  await page.waitForTimeout(500);
+  await shot('08-story');
+  await page.click('[data-ev="c1e0"]');
+  await page.waitForTimeout(400);
+  await shot('09-event');
+  await page.click('[data-act="play"]');
+  await waitState('drive');
+  await page.waitForTimeout(2500);
+  await shot('10-race');
+  await page.touchscreen.tap(780, 300).catch(() => {});
+  await page.keyboard.down('ArrowLeft'); await page.keyboard.down('Space');
+  await page.waitForTimeout(900);
+  await shot('11-race-drift');
+  await page.keyboard.up('ArrowLeft'); await page.keyboard.up('Space');
+  console.log('race', JSON.stringify(await g(() => ({ tick: window.__getaway.sim.tick, speed: +window.__getaway.sim.car.speed.toFixed(1), traffic: window.__getaway.trafficDrawn }))));
+  await g(() => window.__getaway.e2eFinish());
   await page.waitForTimeout(600);
+  await shot('12-result');
+  await page.click('[data-act="menu"]');
+  await waitState('menu');
 
-  // chase the top getaway
+  // Most Wanted chase
   await page.click('#copBtn');
-  await page.waitForFunction(() => window.__getaway.state === 'drive', null, { timeout: 60000 });
-  await page.waitForTimeout(3500);
-  await shot('6-chase');
-  console.log('chase tick', await g(() => window.__getaway.sim.tick));
-
+  await waitState('drive');
+  await page.waitForTimeout(3000);
+  await shot('13-chase');
   console.log('errors', JSON.stringify(errors));
   await browser.close();
   process.exit(errors.length ? 1 : 0);
