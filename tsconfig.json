@@ -1,0 +1,8 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/sim" },
+    { "path": "apps/server" },
+    { "path": "apps/client" }
+  ]
+}

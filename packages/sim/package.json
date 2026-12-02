@@ -1,0 +1,9 @@
+{
+  "name": "@getaway/sim",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Deterministic driving simulation shared by the game client and the server. The server re-runs every submitted run with this code.",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "types": "./src/index.ts"
+}

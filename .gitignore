@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+.env
+.env.*
+!.env.example
+data/*.db
+data/*.db-*
+apps/client/android/app/build/
+apps/client/ios/App/Pods/
+.DS_Store

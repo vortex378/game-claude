@@ -1,0 +1,8 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`getaway runs > golden: physics has not changed (bump SIM_VERSION if this fails on purpose) 1`] = `
+{
+  "car": "broadside",
+  "ticks": 1555,
+}
+`;

@@ -1,0 +1,30 @@
+{
+  "name": "getaway",
+  "private": true,
+  "version": "0.1.0",
+  "description": "GETAWAY: an async cop-and-robber street racer for phones. Your escape becomes someone else's chase.",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "npm run dev -w @getaway/client",
+    "dev:server": "npm run dev -w @getaway/server",
+    "build": "npm run build -w @getaway/client",
+    "typecheck": "tsc -b",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run test && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  },
+  "overrides": {
+    "tar": "8.0.5"
+  }
+}
