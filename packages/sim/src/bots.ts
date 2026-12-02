@@ -1,4 +1,4 @@
-import { CAR_IDS, PAINTS } from './cars';
+import { PAINTS, STREET_IDS, type CarStats } from './cars';
 import { HEAD_START_TICKS, TICK_HZ } from './constants';
 import { encodeInput, NEUTRAL } from './input';
 import { angNorm, clamp, datan2, dlen, mulberry32 } from './math';
@@ -23,7 +23,16 @@ function driveTowards(c: CarState, tx: number, tz: number, brakeK: number, isLas
  * Used to fill the Most Wanted board before real players exist, and in tests.
  * Returns null if this seed's route does not escape in time.
  */
-export function generateBotRun(world: World, seed: number): BotRun | null {
+export interface BotOptions {
+  /** Drive this car instead of a random street car. */
+  carId?: string;
+  /** Override the car's stats (story rivals are tuned per chapter). */
+  stats?: CarStats;
+  /** 0..1: later braking and sharper lines. Default derives from the seed. */
+  skill?: number;
+}
+
+export function generateBotRun(world: World, seed: number, opts: BotOptions = {}): BotRun | null {
   const rnd = mulberry32(seed), { rc, nb, exit } = world;
   let i = 0, j = 0;
   const pts: [number, number][] = [[rc(0), rc(0)]];
@@ -38,9 +47,12 @@ export function generateBotRun(world: World, seed: number): BotRun | null {
     if (Math.sign(b[0] - a[0]) !== Math.sign(d[0] - b[0]) || Math.sign(b[1] - a[1]) !== Math.sign(d[1] - b[1])) wp.push(b);
   }
   wp.push(pts[pts.length - 1]);
-  const brakeK = 0.5 + rnd() * 0.3;
-  const carId = CAR_IDS[1 + Math.floor(rnd() * (CAR_IDS.length - 1))], color = PAINTS[Math.floor(rnd() * PAINTS.length)];
-  const sim = new GetawaySim(world, statsOf(carId));
+  let brakeK = 0.5 + rnd() * 0.3;
+  let carId = STREET_IDS[1 + Math.floor(rnd() * (STREET_IDS.length - 1))];
+  const color = PAINTS[Math.floor(rnd() * PAINTS.length)];
+  if (opts.skill !== undefined) brakeK = 0.8 - 0.35 * opts.skill;
+  if (opts.carId) carId = opts.carId;
+  const sim = new GetawaySim(world, opts.stats ?? statsOf(carId));
   let w = 0;
   while (!sim.result) {
     const c = sim.car, tg = wp[w];

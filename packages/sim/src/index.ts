@@ -8,3 +8,4 @@ export * from './replay';
 export * from './session';
 export * from './bots';
 export * from './economy';
+export * from './career';

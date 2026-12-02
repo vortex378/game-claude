@@ -31,7 +31,7 @@ const CAR_RADIUS = 1.8;
 
 export function newCarState(world: World, stats: CarStats): CarState {
   const s = world.start;
-  return { x: s.x, z: s.z, h: s.h, vx: 0, vz: 0, speed: 0, steerS: 0, nitro: 0.35, boostT: 0, crashCd: 0, nearMiss: new Map(), drift: false, driftT: 0, stats };
+  return { x: s.x, z: s.z, h: s.h, vx: 0, vz: 0, speed: 0, steerS: 0, nitro: stats.nitroStart ?? 0.35, boostT: 0, crashCd: 0, nearMiss: new Map(), drift: false, driftT: 0, stats };
 }
 
 function wallHit(c: CarState, nx: number, nz: number, ev: SimEvent[] | null): void {
@@ -39,7 +39,7 @@ function wallHit(c: CarState, nx: number, nz: number, ev: SimEvent[] | null): vo
   if (vn >= 0) return;
   c.vx -= nx * vn * 1.25;
   c.vz -= nz * vn * 1.25;
-  if (-vn > 9) { c.speed *= 0.55; ev?.push('wall'); }
+  if (-vn > 9) { c.speed *= 0.55 + 0.3 * (c.stats.armor ?? 0); ev?.push('wall'); }
   else { c.speed *= 0.97; if (-vn > 3) ev?.push('scrape'); }
 }
 
@@ -50,7 +50,7 @@ function wallHit(c: CarState, nx: number, nz: number, ev: SimEvent[] | null): vo
 export function stepCar(world: World, c: CarState, inp: TickInput, tick: number, isCop: boolean, ev: SimEvent[] | null): void {
   const st = c.stats, t = tick * DT;
   const base = 50 * (isCop ? COP_SPEED_BONUS : 1) * st.speed;
-  if (inp.nitro && c.nitro >= 1 && c.boostT <= 0) { c.boostT = 2.6; c.nitro = 0; ev?.push('boost'); }
+  if (inp.nitro && c.nitro >= 1 && c.boostT <= 0) { c.boostT = st.boostSec ?? 2.6; c.nitro = 0; ev?.push('boost'); }
   const boosting = c.boostT > 0;
   if (boosting) c.boostT -= DT;
   const maxS = base * (boosting ? 1.42 : 1);
@@ -104,7 +104,7 @@ export function stepCar(world: World, c: CarState, inp: TickInput, tick: number,
     if (d < 4.1) {
       if (c.crashCd <= 0) {
         c.crashCd = 0.6;
-        c.speed *= 0.35;
+        c.speed *= 0.35 + 0.4 * (st.armor ?? 0);
         const nx = dx / (d || 1), nz = dz / (d || 1);
         c.x = p.x + nx * 4.2; c.z = p.z + nz * 4.2;
         c.vx = nx * 9; c.vz = nz * 9;
