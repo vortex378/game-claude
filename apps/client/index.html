@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#04050b">
+<title>Getaway</title>
+</head>
+<body>
+<div id="app">
+  <canvas id="c"></canvas>
+  <div id="fxLayer" class="layer" style="pointer-events:none"></div>
+
+  <div id="menu" class="layer pad" hidden>
+    <div class="topbar"><div class="cash" id="cash">$0</div><button class="chip" id="netChip" hidden>Offline</button><button class="chip" id="setBtn">Settings</button></div>
+    <div class="brand"><div class="logo">GETAWAY</div><div class="tag">Your escape becomes their chase.</div></div>
+    <div class="menu-bottom">
+      <button class="carline" id="garageBtn"><span class="sw" id="carSw"></span><span><b id="carName">Vanta GT</b><br><span id="carCls">Your car</span></span><em>Garage</em></button>
+      <button class="big rob" id="robBtn"><span>Drive a getaway<small>Escape the city. Your run goes on the Most Wanted board.</small></span><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+      <button class="big cop" id="copBtn"><span>Chase a getaway<small>Catch a recorded run before it escapes.</small></span><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+      <div class="wanted"><h2>Most Wanted <span>Bounty</span></h2><div id="wlist"></div></div>
+      <div class="note" id="note"></div>
+    </div>
+  </div>
+
+  <div id="garage" class="layer pad" hidden>
+    <div class="ghead"><button class="chip" id="gBack">Back</button><h1>Garage</h1><span id="gCount"></span></div>
+    <div class="gpanel">
+      <div class="gname"><button class="arrow" id="gPrev" aria-label="Previous car">&lsaquo;</button><div><b id="gName"></b><span id="gDesc"></span></div><button class="arrow" id="gNext" aria-label="Next car">&rsaquo;</button></div>
+      <div class="stats" id="gStats"></div>
+      <div class="paints" id="gPaints"></div>
+      <button class="btn p" id="gPick">Drive this car</button>
+      <div class="credit" id="gCredit"></div>
+    </div>
+  </div>
+
+  <div id="hud" class="layer" hidden>
+    <div class="tl"><button class="pbtn" id="pauseBtn" aria-label="Pause">II</button><div class="timer"><span id="tLabel">Time</span><b id="tVal">0.0</b></div></div>
+    <canvas id="mini" width="224" height="224"></canvas>
+    <div id="target" hidden><b id="tgtDist">0 m</b><span id="tgtSub"></span></div>
+    <div class="zones" id="zones"><div>Hold to steer left</div><div>Hold to steer right</div></div>
+    <div id="drift">Drift</div>
+    <div class="bottom"><div class="speed"><b id="spd">0</b><span>km/h</span></div><button id="nitroBtn"><i id="nitroFill"></i><span>Nitro</span></button><div class="speed" style="visibility:hidden"><b>000</b></div></div>
+    <div id="msg"></div>
+  </div>
+
+  <div id="sheet" class="layer" hidden></div>
+  <div id="busy" hidden>Loading car…</div>
+  <div id="loading">Loading the city…</div>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

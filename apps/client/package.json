@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "cap:sync": "vite build && cap sync"
+    "cap:sync": "vite build && cap sync",
+    "e2e": "node e2e/smoke.cjs"
   },
   "dependencies": {
     "@capacitor/android": "9.0.0",

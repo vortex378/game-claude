@@ -9,15 +9,16 @@
     "apps/*"
   ],
   "engines": {
-    "node": ">=22.12"
+    "node": ">=24"
   },
   "scripts": {
     "dev": "npm run dev -w @getaway/client",
     "dev:server": "npm run dev -w @getaway/server",
-    "build": "npm run build -w @getaway/client",
+    "build": "npm run build -w @getaway/client && npm run build -w @getaway/server",
     "typecheck": "tsc -b",
     "test": "vitest run",
-    "check": "npm run typecheck && npm run test && npm run build"
+    "check": "npm run typecheck && npm run test && npm run build",
+    "app:sync": "npm run build -w @getaway/client && npx cap sync --project apps/client"
   },
   "devDependencies": {
     "@types/node": "22.20.7",

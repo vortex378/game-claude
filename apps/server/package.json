@@ -6,8 +6,8 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/main.ts",
-    "start": "node dist/server.js",
-    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/server.js --external:fastify --external:@fastify/cors --external:@fastify/rate-limit"
+    "start": "node dist/server.mjs",
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/server.mjs --external:fastify --external:@fastify/cors --external:@fastify/rate-limit"
   },
   "dependencies": {
     "@fastify/cors": "11.4.3",
