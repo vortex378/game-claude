@@ -1,6 +1,6 @@
-# GETAWAY
+# NIGHTSHIFT: LEGENDS
 
-**Legends of the night streets.** A landscape street racer for phones with a
+**Legends of the night streets.** (The project folder and packages still use the working name "getaway"; Getaway is now one of the game modes.) A landscape street racer for phones with a
 story mode: win ten chapters to earn ten legendary race cars (fictional cars
 inspired by racing history), earn coins every race, open chests, upgrade engine,
 tires, turbo, nitro and armor, and repair the damage you take.

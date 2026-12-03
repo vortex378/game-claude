@@ -43,11 +43,11 @@ export function updateGarage(dt: number, now: number, dragging: boolean): void {
   const m = car ? MODELS[rigOf(car).id] : undefined;
   // Pull back for long or wide cars so the whole car stays in frame.
   const fitK = m ? clamp(Math.max(m.size.z, m.size.x * 2.2) / 4.1, 1, 1.45) : 1;
-  gCam.position.set((portrait ? 9.6 : 8.4) * fitK, (portrait ? 1.9 : 1.7) * fitK, (portrait ? 9.6 : 8.4) * fitK);
+  gCam.position.set((portrait ? 9.6 : 7.4) * fitK, (portrait ? 1.9 : 1.55) * fitK, (portrait ? 9.6 : 7.4) * fitK);
   gCam.lookAt(0, 0.55, 0);
   gCam.fov = portrait ? 54 : 30;
   // Landscape: the panel is on the right, so frame the car in the left part of the screen.
   if (portrait) gCam.setViewOffset(W, H * 1.45, 0, H * 0.45, W, H);
-  else gCam.setViewOffset(W * 1.45, H * 1.1, W * 0.45, H * 0.02, W, H);
+  else gCam.setViewOffset(W * 1.12, H * 1.16, W * 0.08, H * 0.02, W, H);
   gCam.updateProjectionMatrix();
 }

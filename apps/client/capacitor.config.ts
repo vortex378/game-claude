@@ -4,7 +4,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 // it can never be changed once the app is published.
 const config: CapacitorConfig = {
   appId: 'com.getawaygame.app',
-  appName: 'Getaway',
+  appName: 'Nightshift Legends',
   webDir: 'dist',
   backgroundColor: '#04050b',
   android: { backgroundColor: '#04050b' },

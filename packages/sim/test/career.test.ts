@@ -29,7 +29,7 @@ describe('career data', () => {
 
 describe('upgrades, damage and repair', () => {
   it('upgrades raise stats and rating; costs grow and cap', () => {
-    const stock = tunedStats('skipjack', noUpgrades()), full = tunedStats('skipjack', { engine: 5, tires: 5, turbo: 5, nitro: 5, armor: 5 });
+    const stock = tunedStats('skipjack', noUpgrades()), full = tunedStats('skipjack', { power: 10, handling: 10, nitro: 10 });
     expect(full.speed).toBeGreaterThan(stock.speed);
     expect(full.handling).toBeGreaterThan(stock.handling);
     expect(full.nitroStart).toBeCloseTo(1, 5);
@@ -50,8 +50,7 @@ describe('upgrades, damage and repair', () => {
 
   it('damage slows the car; armor reduces damage; repair costs scale', () => {
     expect(tunedStats('vanta', noUpgrades(), 40).speed).toBeLessThan(tunedStats('vanta', noUpgrades(), 100).speed);
-    expect(damageFrom(['crash', 'wall', 'near'], 0)).toBe(13);
-    expect(damageFrom(['crash', 'wall'], 5)).toBeLessThan(13);
+    expect(damageFrom(['crash', 'wall', 'near'])).toBe(13);
     expect(repairCost('skipjack', 100)).toBe(0);
     expect(repairCost('champion88', 50)).toBeGreaterThan(repairCost('skipjack', 50));
   });
@@ -85,5 +84,6 @@ describe('rewards', () => {
     const legend = openChest('legend', 9, []);
     expect(legend.some((r) => r.kind === 'paint')).toBe(true);
     expect(legend.find((r) => r.kind === 'coins')!.kind).toBe('coins');
+    expect(legend.filter((r) => r.kind === 'part').reduce((n, r) => n + (r.kind === 'part' ? r.amount : 0), 0)).toBeGreaterThanOrEqual(5);
   });
 });

@@ -7,10 +7,12 @@ const path = require('path');
   const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const p = await (await b.newContext({ viewport: { width: 844, height: 390 } })).newPage();
   const errors = []; p.on('pageerror', (e) => errors.push(e.message));
-  await p.addInitScript(() => localStorage.setItem('getaway-save-v2', JSON.stringify({ quality: 'high', seenControls: true })));
+  await p.addInitScript(() => localStorage.setItem('nightshift-save-v1', JSON.stringify({ quality: 'high', seenControls: true })));
   await p.goto(url + '?e2e');
-  await p.waitForFunction(() => window.__getaway && window.__getaway.state === 'menu', null, { timeout: 180000 });
-  await p.click('#robBtn');
+  await p.waitForFunction(() => window.__getaway && window.__getaway.state === 'home', null, { timeout: 180000 });
+  await p.click('[data-nav="getaway"]', { force: true });
+  await p.waitForSelector('[data-act="rob"]');
+  await p.click('[data-act="rob"]', { force: true });
   await p.waitForFunction(() => window.__getaway.state === 'drive', null, { timeout: 60000 });
   const cases = await p.evaluate(() => {
     const w = window.__getaway.world, lot = w.lots.find((l) => l.ring >= 2), tree = w.trees[40];

@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import {
-  angNorm, BASIC_PAINTS, bountyFor, CAR_IDS, CARS, ChaseSim, CHAPTERS, CHEST_SLOTS, CHESTS, chestFor, clamp, damageFrom, DEFAULT_WORLD, DT,
-  generateBotRun, GetawaySim, getWorld, HEAD_START_TICKS, KMH, MAX_LEVEL, openChest, payoutFor, poseAt, rating, repairCost, rivalStats,
-  SHOP_PRICES, starsFor, statsOf, TICK_HZ, TIME_LIMIT_TICKS, trackFromInputs, tunedStats, UPGRADE_KEYS, UPGRADES, upgradeCost,
-  type BotRun, type CarState, type CarStats, type ChestKind, type Pose, type SimEvent, type StoryEvent, type UpgradeKey,
+  angNorm, BASIC_PAINTS, bountyFor, CAR_IDS, carLevel, CARS, ChaseSim, CHAPTERS, CHEST_SLOTS, CHESTS, chestFor, clamp, damageFrom,
+  DEFAULT_WORLD, DT, generateBotRun, GetawaySim, getWorld, HEAD_START_TICKS, KMH, LEGEND_IDS, MAX_LEVEL, openChest, payoutFor, poseAt,
+  rating, repairCost, rivalStats, SHOP_PRICES, starsFor, statsOf, statValues, TICK_HZ, TIME_LIMIT_TICKS, trackFromInputs, tunedStats,
+  UPGRADE_KEYS, UPGRADES, upgradeCost,
+  type BotRun, type CarState, type CarStats, type ChestKind, type Pose, type Reward, type SimEvent, type StoryEvent, type UpgradeKey,
 } from '@getaway/sim';
 import { $, esc, IS_PHONE, money, REDUCED_MOTION, show } from '../dom';
 import { camera, pmrem, renderer, scene } from '../render/core';
@@ -17,21 +18,24 @@ import { setupPost, type Post } from '../render/post';
 import { gAngle, gCam, gScene, setGarageAngle, setGarageCar, updateGarage } from '../render/garage';
 import { puddleNoise } from '../render/textures';
 import { buildSky } from '../render/sky';
-import { chestIcon, playChestOpening } from '../ui/chestFx';
+import { carThumb, SILHOUETTE } from '../render/thumbs';
+import { playChestOpening } from '../ui/chestFx';
 import { audio, blip, engineSound, noise, sirenTick, startEngine, startSiren, stopEngine } from './audio';
 import { connectBackend, type Backend, type BoardRun } from './backend';
 import { input } from './input';
 import { createMinimap } from './minimap';
-import { conditionOf, persist, save, upgradesOf } from './save';
+import { conditionOf, persist, save, totalParts, upgradesOf } from './save';
 
 const CREDIT_VANTA = 'Vanta GT model: "Car Concept" by Eric Chadwick, Darmstadt Graphics Group, based on a public-domain model by Unity Fan. <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>. Logos removed and simplified.';
 const CREDIT_Z = 'Model from the Zuujis free game assets, public domain (CC0).';
-const CREDIT_PROC = 'Prototype body built in code. A fictional car inspired by a real racing legend.';
+const CREDIT_PROC = 'Prototype body built in code: a fictional car inspired by a real racing legend.';
 
 const world = getWorld(DEFAULT_WORLD)!;
 const career = save.career;
 const paintOf = (id: string): string => save.colors[id] ?? CARS[id].color;
 const myStats = (id: string): CarStats => tunedStats(id, upgradesOf(id), conditionOf(id));
+const thumb = (id: string): string => carThumb(id, paintOf(id)) ?? SILHOUETTE;
+const pad2 = (n: number): string => String(n).padStart(2, '0');
 if (!save.quality) save.quality = IS_PHONE ? 'low' : 'high';
 
 /* ---------------- scene setup ---------------- */
@@ -47,10 +51,10 @@ head.target.position.set(0, 0, 24);
 const copFlash = new THREE.PointLight(0xff2030, 0, 20, 1.8);
 copFlash.position.set(0, 3, 0);
 const tailGlow = new THREE.PointLight(0xff1020, 1.2, 7, 2);
+tailGlow.position.set(0, 0.6, -3.2);
 /** Soft key light riding above and behind your car so it never disappears into the night. */
 const carKey = new THREE.PointLight(0xc8d8ff, 6, 14, 1.4);
 carKey.position.set(0, 4, -3);
-tailGlow.position.set(0, 0.6, -3.2);
 
 let post: Post;
 function setupQuality(): void {
@@ -71,12 +75,12 @@ function resize(): void {
   resizeWetRoad(w, h);
   const scale = h * renderer.getPixelRatio() * 0.55;
   for (const p of allParticles) p.mat.uniforms.uScale.value = scale;
+  if (state === 'home') renderHome();
 }
 addEventListener('resize', resize);
 
 /* ---------------- state ---------------- */
-type State = 'loading' | 'menu' | 'career' | 'garage' | 'starting' | 'countdown' | 'drive' | 'paused' | 'result';
-/** What the current race is. */
+type State = 'loading' | 'home' | 'garage' | 'starting' | 'countdown' | 'drive' | 'paused' | 'result';
 type Race =
   | { type: 'getaway' }
   | { type: 'chase'; run: BoardRun; track: Pose[] }
@@ -84,26 +88,29 @@ type Race =
 
 let state: State = 'loading';
 let race: Race | null = null, sim: GetawaySim | ChaseSim | null = null;
-let acc = 0, countdown = 0, lastCount = -1, attractT = 0, skidAcc = 0, shake = 0, roll = 0, fovNow = 65;
+let acc = 0, countdown = 0, lastCount = -1, attractT = 0, skidAcc = 0, shake = 0, roll = 0, fovNow = 60;
 let pausedFrom: State | null = null;
 let playerCar: THREE.Group | null = null, ghostCar: THREE.Group | null = null, attractCar: THREE.Group | null = null;
 let board: BoardRun[] = [];
 const events: SimEvent[] = [];
 /** Everything that happened this race (for damage and style coins). */
 const tally = { events: [] as SimEvent[], near: 0, drift: 0, crashes: 0 };
+const combo = { n: 0, t: 0, lastDriftSec: 0 };
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
 const attract = generateBotRun(world, 11)!;
 const rivals = new Map<string, BotRun>();
+const startExit = Math.hypot(world.exit.x - world.start.x, world.exit.z - world.start.z);
 
 /* ---------------- loading ---------------- */
-$('loading').textContent = 'Loading cars and traffic…';
+$('loadMsg').textContent = 'Loading cars and traffic…';
 const [, traffic, net] = await Promise.all([
-  loadCar(save.car, (e) => { if (e.total) $('loading').textContent = 'Loading your car… ' + Math.round(e.loaded / e.total * 100) + '%'; }),
+  loadCar(save.car, (e) => { if (e.total) $('loadMsg').textContent = 'Loading your car… ' + Math.round(e.loaded / e.total * 100) + '%'; }),
   loadTraffic(world),
   connectBackend(),
 ]);
 const backend: Backend = net.backend;
 traffic.update(0, camera.position);
+LEGEND_IDS.forEach((id) => void loadCar(id)); // built in code, instant
 
 // Capture the city once into a cube map: reflections for paint, glass and windows.
 const cubeRT = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
@@ -154,7 +161,7 @@ const placeCar = (car: THREE.Object3D, p: Pose): void => {
 };
 
 /* ---------------- small UI helpers ---------------- */
-function msg(text: string, sub: string, color = 'var(--pink)'): void {
+function msg(text: string, sub: string, color = 'var(--cyan)'): void {
   $('msg').innerHTML = `<div class="m" style="--c:${color}">${esc(text)}</div>${sub ? `<span class="s">${esc(sub)}</span>` : ''}`;
 }
 function toast(text: string): void {
@@ -171,23 +178,39 @@ function flash(): void {
 }
 const sheet = (html: string): void => { $('sheet').innerHTML = html; show('sheet', true); };
 const stars = (n: number): string => `<span class="stars">${[0, 1, 2].map((i) => `<i class="star${i < n ? ' on' : ''}"></i>`).join('')}</span>`;
+const segBar = (n: number, of: number, next = 0): string => `<div class="seg-bar">${Array.from({ length: of }, (_, i) => `<i class="${i < n ? 'on' : i < n + next ? 'next' : ''}"></i>`).join('')}</div>`;
 const label = (r: BoardRun): string => (r.mine ? 'your getaway' : r.bot ? `${r.driver} (test driver)` : r.driver);
 const secs = (ticks: number): string => (ticks / TICK_HZ).toFixed(1) + 's';
+const clock = (ticks: number): string => { const s = ticks / TICK_HZ, m = Math.floor(s / 60); return `${pad2(m)}:${(s - m * 60).toFixed(3).padStart(6, '0')}`; };
+/** "VANTA GT" -> "VANTA <em>GT</em>" (last word in cyan, like the poster art). */
+const titleName = (name: string): string => { const w = esc(name.toUpperCase()).split(' '); return w.length > 1 ? `${w.slice(0, -1).join(' ')} <em>${w[w.length - 1]}</em>` : w[0]; };
 function syncWallet(): void {
-  $('coins').textContent = career.coins.toLocaleString('en-US');
-  $('tokens').textContent = String(career.tokens);
-  document.querySelectorAll('.coinsMirror').forEach((el) => { el.textContent = career.coins.toLocaleString('en-US'); });
-  document.querySelectorAll('.tokensMirror').forEach((el) => { el.textContent = String(career.tokens); });
+  document.querySelectorAll('.coinsV').forEach((el) => { el.textContent = career.coins.toLocaleString('en-US'); });
+  document.querySelectorAll('.partsV').forEach((el) => { el.textContent = String(totalParts()); });
+  const n = career.chests.length;
+  $('chestCount').textContent = String(n);
+  $('chestCount').hidden = n === 0;
 }
 
 /* ---------------- story progress ---------------- */
 const evStars = (id: string): number => career.stars[id] ?? 0;
 const chapterDone = (n: number): boolean => CHAPTERS[n - 1].events.every((e) => evStars(e.id) > 0);
 const chapterOpen = (n: number): boolean => n === 1 || chapterDone(n - 1);
+const eventById = (id: string | undefined): StoryEvent | undefined => CHAPTERS.flatMap((c) => c.events).find((e) => e.id === id);
 function nextEvent(): StoryEvent | null {
   for (const c of CHAPTERS) for (const e of c.events) if (evStars(e.id) === 0) return chapterOpen(c.n) ? e : null;
   return null;
 }
+/** First event of a chapter you have not won yet (or the last one, to replay). */
+function chapterNext(n: number): StoryEvent {
+  const evs = CHAPTERS[n - 1].events;
+  return evs.find((e) => evStars(e.id) === 0) ?? evs[evs.length - 1];
+}
+const eventPlayable = (ev: StoryEvent): boolean => {
+  if (!chapterOpen(ev.chapter)) return false;
+  const evs = CHAPTERS[ev.chapter - 1].events, i = evs.indexOf(ev);
+  return evs.slice(0, i).every((e) => evStars(e.id) > 0);
+};
 function rivalFor(ev: StoryEvent): BotRun {
   let r = rivals.get(ev.id);
   if (!r) {
@@ -196,14 +219,35 @@ function rivalFor(ev: StoryEvent): BotRun {
   }
   return r;
 }
-function addChest(kind: ChestKind): boolean {
-  if (career.chests.length >= CHEST_SLOTS) return false;
+function addChest(kind: ChestKind): number | null {
+  if (career.chests.length >= CHEST_SLOTS) return null;
   career.chests.push({ id: ++career.chestSeq, kind });
-  return true;
+  return career.chestSeq;
+}
+function applyRewards(rewards: Reward[]): void {
+  for (const r of rewards) {
+    if (r.kind === 'coins') career.coins += r.amount;
+    else if (r.kind === 'part') career.parts[r.key] += r.amount;
+    else career.paints.push(r.color);
+  }
+}
+async function openChestById(id: number): Promise<Reward[] | null> {
+  const i = career.chests.findIndex((c) => c.id === id);
+  if (i < 0) return null;
+  const { kind } = career.chests[i];
+  const rewards = openChest(kind, id * 7919 + 13, career.paints);
+  career.chests.splice(i, 1);
+  applyRewards(rewards);
+  persist();
+  await playChestOpening(kind, rewards);
+  syncWallet();
+  return rewards;
 }
 
 /* ---------------- races ---------------- */
-async function startRace(next: { type: 'getaway' } | { type: 'chase'; runId?: string } | { type: 'story'; ev: StoryEvent }): Promise<void> {
+type Next = { type: 'getaway' } | { type: 'chase'; runId?: string } | { type: 'story'; ev: StoryEvent };
+let lastRace: Next | null = null;
+async function startRace(next: Next): Promise<void> {
   if (state === 'starting') return;
   const prev = state;
   state = 'starting';
@@ -219,7 +263,7 @@ async function startRace(next: { type: 'getaway' } | { type: 'chase'; runId?: st
     else r = { type: 'getaway' };
     const ghostId = r.type === 'chase' ? r.run.car : r.type === 'story' && r.ev.kind !== 'timeattack' ? r.ev.rivalCar : null;
     await ensureCars([save.car, ...(ghostId ? [ghostId] : [])]);
-    race = r;
+    race = r; lastRace = next;
     // Story races use your upgraded (and possibly damaged) car. Most Wanted uses stock cars, so the board is pure skill.
     const stats = r.type === 'story' ? myStats(save.car) : statsOf(save.car);
     const cop = r.type === 'chase' || (r.type === 'story' && r.ev.kind === 'pursuit');
@@ -227,32 +271,39 @@ async function startRace(next: { type: 'getaway' } | { type: 'chase'; runId?: st
     sim = target ? new ChaseSim(world, stats, target) : new GetawaySim(world, stats);
     acc = 0; countdown = 2.4; lastCount = -1; events.length = 0;
     tally.events.length = 0; tally.near = 0; tally.drift = 0; tally.crashes = 0;
+    combo.n = 0; combo.t = 0; combo.lastDriftSec = 0;
     setPlayerCar(cop);
     setGhost(ghostId, r.type === 'chase' ? r.run.color : '#ff3b1f');
     if (attractCar) attractCar.visible = false;
     clearSkids();
     post.render.scene = scene; post.render.camera = camera;
     camera.clearViewOffset();
-    for (const id of ['menu', 'sheet', 'garage', 'career']) show(id, false);
+    for (const id of ['home', 'sheet', 'garage', 'result']) show(id, false);
     show('hud', true);
-    $('target').hidden = !ghostId;
-    $('tLabel').textContent = cop ? 'Escapes in' : 'Time';
-    const goal = r.type === 'story' && r.ev.kind !== 'pursuit';
-    $('goal').hidden = !goal;
-    if (goal && r.type === 'story') { $('goalLabel').textContent = r.ev.kind === 'sprint' ? `${r.ev.rival} finishes` : 'Beat'; $('goalVal').textContent = secs(r.rival.ticks); }
-    $('dmgBar').style.width = (r.type === 'story' ? conditionOf(save.car) : 100) + '%';
+    // HUD layout per race type
+    const story = r.type === 'story' ? r.ev : null;
+    $('hTitle').textContent = story ? `CH ${pad2(story.chapter)} • ${story.title}` : r.type === 'chase' ? `CHASE • ${money(r.run.bounty)} BOUNTY` : 'GETAWAY • MOST WANTED';
+    $('tLabel').textContent = cop ? 'ESCAPES IN' : 'TIME';
+    $('goal').hidden = !(story && story.kind !== 'pursuit');
+    if (story && story.kind !== 'pursuit') { $('goalLabel').textContent = story.kind === 'sprint' ? story.rival.toUpperCase() : 'BEAT'; $('goalVal').textContent = secs(r.type === 'story' ? r.rival.ticks : 0); }
+    $('pos').hidden = !(story && story.kind === 'sprint');
+    $('posOf').textContent = '2';
+    $('target').hidden = !cop;
+    $('trkRival').hidden = !ghostId;
+    $('combo').hidden = true;
+    $('dmgBar').style.width = (story ? conditionOf(save.car) : 100) + '%';
     placeCar(playerCar!, sim.car);
     snapCamera(sim.car);
     state = 'countdown';
     audio(); startEngine();
     if (cop) startSiren();
   } catch (e) {
-    state = prev === 'result' ? 'result' : 'menu';
-    sheet(`<div class="card"><h1 style="font-size:40px">Not now</h1><div class="sub">${esc((e as Error).message)}</div><div class="acts"><button class="btn g" data-act="menu">Menu</button></div></div>`);
+    state = prev === 'result' ? 'result' : 'home';
+    sheet(`<div class="card" style="max-width:420px"><h1>Not now</h1><div class="sub">${esc((e as Error).message)}</div><div class="acts"><button class="btn g" data-act="home">Home</button></div></div>`);
   }
 }
 
-/** Story races can also end early: the rival got there first, or the clock ran out. */
+/** Story sprints and time attacks end as soon as the rival's time has passed. */
 function storyLost(): boolean {
   if (race?.type !== 'story' || !(sim instanceof GetawaySim) || sim.result) return false;
   return sim.tick > race.rival.ticks;
@@ -269,8 +320,8 @@ function finish(forcedLoss = false): void {
   const s = sim;
   if (race.type === 'getaway' && s instanceof GetawaySim && s.result === 'escaped') {
     blip(400, 1200, 0.5, 0.08);
-    sheet(`<div class="card" style="--c:var(--green)"><h1>Escaped</h1><div class="stat2" style="justify-content:center"><div><b>${secs(s.tick)}</b><span>Getaway time</span></div><div><b id="rRank">…</b><span>Most Wanted rank</span></div></div>
-      <div class="sub" id="rSub">Saving your getaway…</div><div class="acts"><div class="row2"><button class="btn c" data-act="chaseMine" id="rChase" disabled>Chase your own getaway</button><button class="btn p" data-act="rob">Drive again</button><button class="btn g" data-act="menu">Menu</button></div></div></div>`);
+    sheet(`<div class="card" style="max-width:520px"><h1 style="color:var(--green)">Escaped</h1><div class="sub"><b>${secs(s.tick)}</b> · Most Wanted rank <b id="rRank">…</b></div>
+      <div class="sub" id="rSub">Saving your getaway…</div><div class="acts"><div class="row2"><button class="btn c" data-act="chaseMine" id="rChase" disabled>Chase your own getaway</button><button class="btn o" data-act="rob">Drive again</button><button class="btn g" data-act="home">Home</button></div></div></div>`);
     backend.submitRun(save.car, paintOf(save.car), s.inputs).then(({ run, rank }) => {
       $('rRank').textContent = '#' + rank;
       $('rSub').textContent = `Your run is on the Most Wanted board with a ${money(run.bounty)} bounty. Every cop it escapes raises it${backend.online ? ' and pays you' : ''}.`;
@@ -279,24 +330,27 @@ function finish(forcedLoss = false): void {
     }).catch((e: Error) => { $('rRank').textContent = '-'; $('rSub').innerHTML = `<span class="err">${esc(e.message)}</span>`; });
   } else if (race.type === 'getaway') {
     noise(0.4, 0.2, 300);
-    sheet(`<div class="card"><h1>Too slow</h1><div class="sub">Police sealed the city after ${TIME_LIMIT_TICKS / TICK_HZ} seconds. The exit is on the east edge.</div><div class="acts"><div class="row2"><button class="btn p" data-act="rob">Try again</button><button class="btn g" data-act="menu">Menu</button></div></div></div>`);
+    sheet(`<div class="card" style="max-width:520px"><h1>Too slow</h1><div class="sub">Police sealed the city after ${TIME_LIMIT_TICKS / TICK_HZ} seconds. The exit is on the east edge, follow the green arrow on the map.</div><div class="acts"><div class="row2"><button class="btn o" data-act="rob">Try again</button><button class="btn g" data-act="home">Home</button></div></div></div>`);
   } else if (race.type === 'chase') {
     const run = race.run, busted = s.result === 'busted';
     if (busted) blip(600, 1500, 0.6, 0.09); else noise(0.5, 0.15, 200);
     sheet(busted
-      ? `<div class="card" style="--c:var(--cyan)"><h1>Busted</h1><div class="stat2" style="justify-content:center"><div><b id="rPay">…</b><span>Bounty paid</span></div><div><b>${secs(s.tick)}</b><span>Catch time</span></div></div><div class="sub" id="rSub">You caught ${esc(label(run))}.</div>
-        <div class="acts"><div class="row2"><button class="btn c" data-act="next">Next target</button><button class="btn g" data-act="menu">Menu</button></div></div></div>`
-      : `<div class="card"><h1>They got away</h1><div class="stat2" style="justify-content:center"><div><b id="rBounty">…</b><span>New bounty</span></div><div><b id="rEsc">…</b><span>Cops escaped</span></div></div><div class="sub" id="rSub">${esc(run.mine ? 'Your getaway' : run.driver)} reached the exit. Cut through a plaza or drift the corners to close the gap.</div>
-        <div class="acts"><div class="row2"><button class="btn c" data-act="again">Chase again</button><button class="btn g" data-act="next">Next target</button><button class="btn g" data-act="menu">Menu</button></div></div></div>`);
+      ? `<div class="card" style="max-width:520px"><h1 style="color:var(--cyan)">Busted</h1><div class="sub">You caught ${esc(label(run))} in ${secs(s.tick)}. Bounty: <b id="rPay">…</b></div><div class="sub" id="rSub"></div>
+        <div class="acts"><div class="row2"><button class="btn c" data-act="next">Next target</button><button class="btn g" data-act="home">Home</button></div></div></div>`
+      : `<div class="card" style="max-width:520px"><h1>They got away</h1><div class="sub">${esc(run.mine ? 'Your getaway' : run.driver)} reached the exit. New bounty <b id="rBounty">…</b>, <b id="rEsc">…</b> cops escaped.</div><div class="sub" id="rSub">Cut through a plaza or drift the corners to close the gap.</div>
+        <div class="acts"><div class="row2"><button class="btn o" data-act="again">Chase again</button><button class="btn c" data-act="next">Next target</button><button class="btn g" data-act="home">Home</button></div></div></div>`);
     backend.submitChase(run.id, save.car, s.inputs).then((r) => {
       if (busted) {
         $('rPay').textContent = r.payout ? '+' + money(r.payout) : '$0';
-        if (!r.counted) $('rSub').textContent += run.mine ? ' Chasing your own getaway is practice, so no bounty.' : ' You already collected this bounty.';
+        if (!r.counted) $('rSub').textContent = run.mine ? 'Chasing your own getaway is practice, so no bounty.' : 'You already collected this bounty.';
         if (r.payout && backend.online) { career.coins += r.payout; persist(); }
       } else { $('rBounty').textContent = money(r.bounty); $('rEsc').textContent = String(r.escapes); }
-    }).catch((e: Error) => { $('rSub').innerHTML += `<div class="err">${esc(e.message)}</div>`; });
+    }).catch((e: Error) => { $('rSub').innerHTML = `<div class="err">${esc(e.message)}</div>`; });
   }
 }
+
+interface StoryResult { ev: StoryEvent; won: boolean; st: number; ticks: number; margin: number; pay: ReturnType<typeof payoutFor>; dmg: number; chest: ChestKind | null; chestId: number | null; unlocked: string | null; chestRewards: Reward[] | null }
+let lastResult: StoryResult | null = null;
 
 function finishStory(ev: StoryEvent, rival: BotRun, forcedLoss: boolean): void {
   const s = sim!;
@@ -307,7 +361,7 @@ function finishStory(ev: StoryEvent, rival: BotRun, forcedLoss: boolean): void {
   const pay = payoutFor(ev, st, prev, { nearMisses: tally.near, driftSeconds: tally.drift, crashes: tally.crashes });
   career.coins += pay.total;
   if (st > prev) career.stars[ev.id] = st;
-  const dmg = damageFrom(tally.events, upgradesOf(save.car).armor);
+  const dmg = damageFrom(tally.events);
   career.condition[save.car] = Math.max(0, conditionOf(save.car) - dmg);
   const nowDone = !wasDone && chapterDone(ev.chapter);
   let unlocked: string | null = null;
@@ -316,31 +370,48 @@ function finishStory(ev: StoryEvent, rival: BotRun, forcedLoss: boolean): void {
     if (!career.owned.includes(legend)) { career.owned.push(legend); unlocked = legend; }
   }
   const chest = chestFor(st, nowDone, ev.chapter === CHAPTERS.length);
-  const chestAdded = chest ? addChest(chest) : false;
+  const chestId = chest ? addChest(chest) : null;
   persist();
   if (won) blip(500, 1400, 0.6, 0.09); else noise(0.5, 0.15, 200);
-  const title = won ? (ev.kind === 'pursuit' ? 'Busted' : 'You win') : ev.kind === 'pursuit' ? 'They got away' : ev.kind === 'sprint' ? `${ev.rival} wins` : 'Too slow';
-  const line = ev.kind === 'pursuit'
-    ? (won ? `Caught ${ev.rival} with ${secs(margin)} to spare.` : `${ev.rival} escaped.`)
-    : (won ? `${secs(s.tick)}, ${secs(margin)} ahead of ${ev.kind === 'sprint' ? ev.rival : 'the target'}.` : `${ev.rival}: ${secs(rival.ticks)}.`);
-  const next = nextEvent();
-  const cond = conditionOf(save.car);
-  sheet(`<div class="card wide" style="--c:${won ? 'var(--green)' : 'var(--pink)'}">
-    <div><div class="note">Chapter ${ev.chapter} · ${esc(ev.title)}</div><h1>${esc(title)}</h1><div style="margin:10px 0">${stars(st)}</div><div class="sub">${esc(line)}</div>
-      ${unlocked ? `<div class="got" style="color:var(--gold)"><b>Legend unlocked: ${esc(CARS[unlocked].name)}</b></div>` : ''}
-      ${chest ? `<div class="got">${chestIcon(chest)}<span>${chestAdded ? CHESTS[chest].name + ' earned' : 'Chest slots full: open one to make room'}</span></div>` : ''}
-      ${dmg > 0 ? `<div class="sub">Damage taken: ${dmg}%. Car condition ${cond}%.</div>` : ''}</div>
-    <div><div class="pay">
-      <div><span>${won ? 'Race reward' : 'Consolation'}</span><b>+${pay.base}</b></div>
-      ${pay.stars ? `<div><span>Star bonus</span><b>+${pay.stars}</b></div>` : ''}
-      ${pay.style ? `<div><span>Style (near misses, drifts)</span><b>+${pay.style}</b></div>` : ''}
-      ${pay.firstClear ? `<div><span>New best</span><b>+${pay.firstClear}</b></div>` : ''}
-      <div class="tot"><span>Coins</span><b>+${pay.total}</b></div></div>
-      <div class="acts">
-        ${cond < 70 ? `<button class="btn y" data-act="repair">Repair car (${repairCost(save.car, cond)} coins)</button>` : ''}
-        <div class="row2"><button class="btn ${won ? 'g' : 'p'}" data-act="retry" data-ev="${ev.id}">Retry</button>${next && next.id !== ev.id ? `<button class="btn ${won ? 'p' : 'g'}" data-act="play" data-ev="${next.id}">Next race</button>` : ''}</div>
-        <div class="row2"><button class="btn g" data-act="story">Story</button><button class="btn g" data-act="garage">Garage</button><button class="btn g" data-act="menu">Menu</button></div>
-      </div></div></div>`);
+  lastResult = { ev, won, st, ticks: s.tick, margin, pay, dmg, chest, chestId, unlocked, chestRewards: null };
+  renderResult();
+}
+
+function renderResult(): void {
+  const R = lastResult!;
+  const { ev, won } = R, c = CHAPTERS[ev.chapter - 1];
+  const done = c.events.filter((e) => evStars(e.id) > 0).length, nx = nextEvent();
+  const head = ev.kind === 'pursuit' ? (won ? 'BUSTED' : 'ESCAPED') : won ? 'RACE WON' : 'RACE LOST';
+  const place = ev.kind === 'sprint' ? (won ? '1ST PLACE' : '2ND PLACE') : ev.kind === 'timeattack' ? (won ? 'TARGET BEATEN' : 'TOO SLOW') : won ? 'TARGET CAUGHT' : 'TARGET LOST';
+  const marginTxt = ev.kind === 'pursuit' ? (won ? `${secs(R.margin)} TO SPARE` : 'GOT AWAY') : `${R.margin >= 0 ? '+' : '−'}${(Math.abs(R.margin) / TICK_HZ).toFixed(2)}s`;
+  const cond = conditionOf(save.car), chestOpen = R.chestId !== null && !career.chests.some((x) => x.id === R.chestId);
+  const partsLine = R.chestRewards
+    ? R.chestRewards.map((r) => r.kind === 'part' ? `${UPGRADES[r.key].part} x${r.amount}` : r.kind === 'coins' ? `+${r.amount} coins` : 'Rare paint').join(' · ')
+    : '';
+  $('result').innerHTML = `
+    <div class="rs-head"><div class="ev">${esc(ev.title.toUpperCase())}</div>
+      <div class="laurel"><h1 class="${won ? '' : 'lost'}">${head}</h1></div>
+      <div class="place${won ? '' : ' lost'}">${place}</div>
+      <div class="tm">TIME <b>${clock(R.ticks)}</b> &nbsp;|&nbsp; ${ev.kind === 'pursuit' ? '' : 'MARGIN '}<b>${marginTxt}</b></div>
+      <div style="margin-top:6px">${stars(R.st)}</div></div>
+    <div class="rs-car"><b>${titleName(CARS[save.car].name)}</b><small>LV ${carLevel(upgradesOf(save.car))} · PR ${rating(myStats(save.car))} · Condition ${cond}%${R.dmg ? ` (−${R.dmg}%)` : ''}</small>${segBar(Math.round(cond / 10), 10)}</div>
+    ${R.chest && R.chestId !== null && !chestOpen ? `<div class="rs-mid"><div class="bigchest" style="--c:${CHESTS[R.chest].color}"><i class="base"></i><i class="lid"></i><span class="lbl">${CHESTS[R.chest].name.toUpperCase()}</span></div></div>` : ''}
+    <div class="rs-sum"><h2>REWARD SUMMARY</h2>
+      <div class="k">RACING REWARDS</div>
+      <div class="rs-line"><span class="coin"></span><div><b>+${R.pay.total.toLocaleString('en-US')} COINS</b><small>${won ? 'Race' : 'Consolation'} ${R.pay.base}${R.pay.stars ? ` · stars ${R.pay.stars}` : ''}${R.pay.style ? ` · style ${R.pay.style}` : ''}${R.pay.firstClear ? ` · best ${R.pay.firstClear}` : ''}</small></div></div>
+      ${R.chest ? `<div class="rs-line chest"><span class="mini-chest"></span><div><small>${R.chestId === null ? 'CHEST SLOTS FULL' : 'REWARD'}</small><b>${R.chestId === null ? 'Open a chest at home' : '1 ' + CHESTS[R.chest].name.toUpperCase()}</b></div></div>` : ''}
+      ${R.chestRewards ? `<div class="rs-line"><i class="gear"></i><div><small>FROM CHEST</small><b style="font-size:13px">${esc(partsLine)}</b></div></div>` : ''}
+      ${R.unlocked ? `<div class="rs-line chest" style="border-color:var(--orange)"><img src="${thumb(R.unlocked)}" alt="" style="width:70px;height:32px;object-fit:contain"><div><small>LEGEND UNLOCKED</small><b>${esc(CARS[R.unlocked].name.toUpperCase())}</b></div></div>` : ''}
+      <div class="k">CHAPTER PROGRESS</div>
+      <div><div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700"><span>CHAPTER ${ev.chapter} — ${esc(c.title.toUpperCase())}</span><span>${done}/${c.events.length}</span></div>${segBar(done, c.events.length)}
+      <div class="owned-note" style="margin-top:4px">${nx ? `NEXT: ${esc(nx.title.toUpperCase())} (CHAPTER ${nx.chapter})` : 'ALL LEGENDS WON'}</div></div>
+    </div>
+    <div class="rs-links"><button class="btn g" data-act="home">HOME</button><button class="btn g" data-act="garage">GARAGE</button>${cond < 70 ? `<button class="btn g" data-act="repair">REPAIR ${repairCost(save.car, cond)}</button>` : ''}</div>
+    <div class="rs-acts">
+      ${R.chestId !== null && !chestOpen ? '<button class="btn o" data-act="openChest"><span class="mini-chest"></span>OPEN CHEST &#187;</button>' : ''}
+      ${won && nx ? `<button class="btn c" data-act="play" data-ev="${nx.id}">CONTINUE &#187;</button>` : `<button class="btn ${R.chestId !== null && !chestOpen ? 'c' : 'o'}" data-act="play" data-ev="${ev.id}">RETRY &#187;</button>`}
+    </div>`;
+  show('result', true);
 }
 
 function pickTarget(except?: BoardRun): BoardRun | undefined {
@@ -348,31 +419,31 @@ function pickTarget(except?: BoardRun): BoardRun | undefined {
   return l.find((r) => r.id !== except?.id) ?? l[0] ?? board[0];
 }
 
-/* ---------------- sheet actions ---------------- */
-const eventById = (id: string | undefined): StoryEvent | undefined => CHAPTERS.flatMap((c) => c.events).find((e) => e.id === id);
-$('sheet').addEventListener('click', (e) => {
-  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
-  if (!b || (b as HTMLButtonElement).disabled) return;
+/* ---------------- actions (sheets and result) ---------------- */
+async function onAction(b: HTMLElement): Promise<void> {
   const a = b.dataset.act, ev = eventById(b.dataset.ev);
-  if (a === 'menu') toMenu();
+  if (a === 'home') toHome();
   else if (a === 'rob') void startRace({ type: 'getaway' });
   else if (a === 'again' && race?.type === 'chase') void startRace({ type: 'chase', runId: race.run.id });
-  else if (a === 'next') void refreshBoard().then(() => startRace({ type: 'chase', runId: pickTarget(race?.type === 'chase' ? race.run : undefined)?.id }));
-  else if (a === 'chaseMine') void startRace({ type: 'chase', runId: b.dataset.id });
-  else if ((a === 'retry' || a === 'play') && ev) void startRace({ type: 'story', ev });
-  else if (a === 'story') openCareer();
+  else if (a === 'next') { await refreshBoard(); void startRace({ type: 'chase', runId: pickTarget(race?.type === 'chase' ? race.run : undefined)?.id }); }
+  else if (a === 'chaseMine' || a === 'chaseRun') void startRace({ type: 'chase', runId: b.dataset.id });
+  else if (a === 'play' && ev) void startRace({ type: 'story', ev });
   else if (a === 'garage') openGarage();
-  else if (a === 'repair') { repairCar(save.car); finishStoryRefreshRepair(b); }
+  else if (a === 'repair') { repairCar(save.car); if (state === 'result' && lastResult) renderResult(); else show('sheet', false); }
+  else if (a === 'openChest' && lastResult?.chestId) {
+    const rw = await openChestById(lastResult.chestId);
+    if (rw) { lastResult.chestRewards = rw; renderResult(); }
+  }
   else if (a === 'resume') { show('sheet', false); state = pausedFrom ?? 'drive'; pausedFrom = null; }
-  else if (a === 'quit') { stopEngine(); toMenu(); }
+  else if (a === 'quit') { stopEngine(); toHome(); }
   else if (a === 'q') { save.quality = b.dataset.v as 'low' | 'high'; persist(); setupQuality(); openSettings(); }
   else if (a === 'snd') { save.sound = !save.sound; persist(); openSettings(); }
   else if (a === 'close') show('sheet', false);
-});
-function finishStoryRefreshRepair(b: HTMLElement): void {
-  b.textContent = conditionOf(save.car) >= 100 ? 'Repaired' : 'Not enough coins';
-  (b as HTMLButtonElement).disabled = true;
 }
+for (const id of ['sheet', 'result']) $(id).addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
+  if (b && !(b as HTMLButtonElement).disabled) void onAction(b);
+});
 function repairCar(id: string): boolean {
   const cost = repairCost(id, conditionOf(id));
   if (cost <= 0 || career.coins < cost) return false;
@@ -386,191 +457,197 @@ function repairCar(id: string): boolean {
 $('pauseBtn').addEventListener('click', () => {
   if (state !== 'drive' && state !== 'countdown') return;
   pausedFrom = state; state = 'paused'; input.clear();
-  sheet(`<div class="card" style="max-width:360px"><h1 style="font-size:44px">Paused</h1><div class="acts"><button class="btn p" data-act="resume">Resume</button><button class="btn g" data-act="quit">Quit to menu</button></div></div>`);
+  sheet(`<div class="card" style="max-width:340px"><h1>Paused</h1><div class="acts"><button class="btn o" data-act="resume">Resume</button><button class="btn g" data-act="quit">Quit to home</button></div></div>`);
 });
 function openSettings(): void {
-  sheet(`<div class="card" style="max-width:560px;text-align:left"><h1 style="font-size:36px;--c:var(--cyan);text-align:center">Settings</h1><div style="margin-top:10px">
+  sheet(`<div class="card" style="max-width:560px;text-align:left"><h1 style="text-align:center">Settings</h1><div style="margin-top:10px">
     <div class="set"><span>Graphics<small>High adds wet-road reflections, window reflections and a sharper image. Low runs smoother on older phones.</small></span><div class="seg"><button data-act="q" data-v="low" aria-pressed="${save.quality === 'low'}">Low</button><button data-act="q" data-v="high" aria-pressed="${save.quality === 'high'}">High</button></div></div>
     <div class="set"><span>Sound</span><div class="seg"><button data-act="snd" aria-pressed="${save.sound}">${save.sound ? 'On' : 'Off'}</button></div></div>
-    <div class="set"><span>Controls<small>Left thumb: steer. Right thumb: brake, and Nitro. Brake while steering to drift. Drifts and near misses fill Nitro.</small></span></div>
+    <div class="set"><span>Controls<small>Left thumb: steer. Right thumb: brake and Nitro. Brake while steering to drift; hold brake when stopped to reverse. Drifts and near misses fill Nitro and build your combo.</small></span></div>
     <div class="set"><span>Profile<small>${backend.online ? `Online as ${esc(backend.profile.name)}.` : 'Offline: Most Wanted runs are saved on this device.'} Story progress is saved on this device.</small></span></div>
     <div class="set"><span>Credits<small>${CREDIT_VANTA.replace(/<[^>]+>/g, '')} Blue Hour, Longnote, Windshift, Broadside, Quickstep, Skipjack and the traffic cars: Zuujis free game assets, public domain (CC0). Story legends are fictional cars inspired by real racing history.</small></span></div>
     </div><div class="acts"><button class="btn g" data-act="close">Done</button></div></div>`);
 }
 
-/* ---------------- menu ---------------- */
+/* ---------------- navigation ---------------- */
 $('setBtn').addEventListener('click', openSettings);
-$('robBtn').addEventListener('click', () => void startRace({ type: 'getaway' }));
-$('copBtn').addEventListener('click', () => void startRace({ type: 'chase', runId: pickTarget()?.id }));
-$('careerBtn').addEventListener('click', openCareer);
-$('garageBtn').addEventListener('click', openGarage);
-$('chests').addEventListener('click', (e) => {
-  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-chest]');
-  if (b) void openChestSlot(Number(b.dataset.chest));
-});
-
-async function openChestSlot(id: number): Promise<void> {
-  const i = career.chests.findIndex((c) => c.id === id);
-  if (i < 0) return;
-  const { kind } = career.chests[i];
-  const rewards = openChest(kind, id * 7919 + 13, career.paints);
-  career.chests.splice(i, 1);
-  for (const r of rewards) {
-    if (r.kind === 'coins') career.coins += r.amount;
-    else if (r.kind === 'token') career.tokens += r.amount;
-    else career.paints.push(r.color);
-  }
-  persist();
-  await playChestOpening(kind, rewards);
-  renderMenu();
-}
+$('chestBtn').addEventListener('click', () => { const c = career.chests[0]; if (c) void openChestById(c.id).then(() => renderHome()); });
+document.querySelectorAll<HTMLElement>('[data-nav]').forEach((b) => b.addEventListener('click', () => {
+  const n = b.dataset.nav;
+  if (n === 'garage') openGarage();
+  else if (n === 'getaway') openMostWanted('getaway');
+  else if (n === 'chase') openMostWanted('chase');
+  else toHome();
+}));
 
 async function refreshBoard(): Promise<void> {
   try { board = await backend.board(); } catch (e) { console.warn('board failed', e); }
 }
+async function openMostWanted(kind: 'getaway' | 'chase'): Promise<void> {
+  await refreshBoard();
+  const rows = (list: BoardRun[], chase: boolean) => list.map((r, i) => `<div class="brow${r.mine ? ' mine' : ''}"><span class="r">${i + 1}</span><div><b>${esc(r.mine ? 'Your getaway' : r.driver)}</b><small>${r.bot ? 'Test driver · ' : ''}${esc((CARS[r.car] ?? CARS.vanta).name)} · ${secs(r.ticks)} · ${r.escapes} escaped</small></div><span class="bounty"><i class="coin sm"></i>${r.bounty.toLocaleString('en-US')}</span>${chase ? `<button class="btn c" style="padding:5px 12px;font-size:13px" data-act="chaseRun" data-id="${esc(r.id)}">CHASE</button>` : '<span></span>'}</div>`).join('');
+  if (kind === 'getaway') {
+    const mine = board.filter((r) => r.mine);
+    sheet(`<div class="card wide"><div><h1>Getaway</h1><p class="sub">Escape the city before the roadblocks close. Your run goes on the Most Wanted board, and every cop it escapes raises its bounty${backend.online ? ' and pays you' : ''}.</p><p class="owned-note">Most Wanted uses stock cars: pure driving skill.</p>
+      <div class="acts"><button class="btn o" data-act="rob">START GETAWAY &#187;</button><button class="btn g" data-act="close">Back</button></div></div>
+      <div><div class="k" style="font-size:12px;font-weight:700;color:var(--muted)">YOUR GETAWAYS</div><div class="board">${mine.length ? rows(mine, true) : '<div class="owned-note">None yet. Your best runs show up here.</div>'}</div></div></div>`);
+  } else {
+    sheet(`<div class="card" style="max-width:640px;text-align:left"><h1>Chase</h1><p class="sub">Catch a recorded getaway before it reaches the exit and collect its bounty.</p><div class="board">${rows(board.slice(0, 8), true)}</div><div class="acts"><button class="btn g" data-act="close">Back</button></div></div>`);
+  }
+}
 
-function toMenu(): void {
-  state = 'menu';
-  for (const id of ['hud', 'sheet', 'garage', 'career']) show(id, false);
-  show('menu', true);
+/* ---------------- home: story map ---------------- */
+let selChapter = (nextEvent() ?? CHAPTERS[CHAPTERS.length - 1].events[0]).chapter, selEvent: string | null = null;
+/** Node positions on screen (fractions), winding up the coast like the poster. */
+const NODES: [number, number][] = [[0.41, 0.66], [0.455, 0.53], [0.51, 0.45], [0.565, 0.37], [0.625, 0.42], [0.68, 0.32], [0.74, 0.22], [0.805, 0.28], [0.87, 0.21], [0.94, 0.28]];
+
+function toHome(): void {
+  state = 'home';
+  for (const id of ['hud', 'sheet', 'garage', 'result']) show(id, false);
+  show('home', true);
   post.render.scene = scene; post.render.camera = camera;
   if (playerCar) playerCar.visible = false;
   if (ghostCar) ghostCar.visible = false;
   if (attractCar) { scene.remove(attractCar); attractCar = null; }
+  const nx = nextEvent();
+  if (nx) selChapter = nx.chapter;
+  selEvent = null;
   void loadCar(save.car).then(() => {
-    if (state !== 'menu') return;
+    if (state !== 'home') return;
     if (attractCar) scene.remove(attractCar);
     attractCar = buildCar(save.car, paintOf(save.car));
     scene.add(attractCar);
   });
-  renderMenu();
+  renderHome();
   void refreshBoard();
 }
 
-function renderMenu(): void {
+function renderHome(): void {
   syncWallet();
-  const s = CARS[save.car];
-  $('carName').textContent = s.name;
-  $('carCls').textContent = `Class ${s.cls} · Rating ${rating(myStats(save.car))} · ${conditionOf(save.car)}% condition`;
-  $('carSw').style.background = paintOf(save.car);
-  $('netChip').hidden = backend.online;
-  $('netChip').classList.add('off');
-  const nx = nextEvent();
-  $('careerSub').textContent = nx ? `Chapter ${nx.chapter}: ${CHAPTERS[nx.chapter - 1].title}` : 'All legends won';
-  const slots = [];
-  for (let i = 0; i < CHEST_SLOTS; i++) {
-    const c = career.chests[i];
-    slots.push(c ? `<button class="slot full" data-chest="${c.id}" aria-label="Open ${CHESTS[c.kind].name}">${chestIcon(c.kind)}<span>OPEN</span></button>` : '<div class="slot">Empty</div>');
+  const W = innerWidth, H = innerHeight, cur = nextEvent()?.chapter ?? 0;
+  // path through the nodes (Catmull-Rom as cubic Beziers)
+  const P = NODES.map(([x, y]) => [x * W, y * H]);
+  let d = `M${P[0][0]},${P[0][1]}`, doneD = d;
+  for (let i = 0; i < P.length - 1; i++) {
+    const p0 = P[Math.max(0, i - 1)], p1 = P[i], p2 = P[i + 1], p3 = P[Math.min(P.length - 1, i + 2)];
+    const seg = ` C${p1[0] + (p2[0] - p0[0]) / 6},${p1[1] + (p2[1] - p0[1]) / 6} ${p2[0] - (p3[0] - p1[0]) / 6},${p2[1] - (p3[1] - p1[1]) / 6} ${p2[0]},${p2[1]}`;
+    d += seg;
+    if (i + 1 < (cur || 11)) doneD += seg;
   }
-  $('chests').innerHTML = slots.join('');
+  const svg = $('mapSvg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.innerHTML = `<path d="${d}" fill="none" stroke="rgba(220,230,255,.45)" stroke-width="2.5" stroke-dasharray="1 0"/>
+    <path d="${doneD}" fill="none" stroke="#33e1ff" stroke-width="3.5" style="filter:drop-shadow(0 0 6px #33e1ff)"/>`;
+  $('mapNodes').innerHTML = CHAPTERS.map((c, i) => {
+    const cls = chapterDone(c.n) ? 'done' : c.n === cur ? 'cur' : chapterOpen(c.n) ? '' : 'lock';
+    return `<button class="node ${cls}${c.n === selChapter ? ' sel' : ''}" style="left:${NODES[i][0] * 100}%;top:${NODES[i][1] * 100}%" data-ch="${c.n}" aria-label="Chapter ${c.n}">${pad2(c.n)}</button>`;
+  }).join('') + (() => {
+    const c = CHAPTERS[selChapter - 1], [x, y] = NODES[selChapter - 1];
+    const panelRight = $('chapPanel').getBoundingClientRect().right || 262;
+    const left = clamp(x * W, panelRight + 82, W - 82), top = y * H - 30;
+    return `<div class="callout" style="left:${left}px;top:${top}px"><div class="t1">CHAPTER ${pad2(c.n)}</div><div class="t2">${esc(c.title)}</div><img src="${thumb(c.legend)}" alt=""><span class="ribbon">${career.owned.includes(c.legend) ? 'LEGEND OWNED' : 'LEGENDARY CAR'}</span></div>`;
+  })();
+  // chapter panel
+  const c = CHAPTERS[selChapter - 1], open = chapterOpen(c.n), done = c.events.filter((e) => evStars(e.id) > 0).length;
+  const ev = eventById(selEvent ?? undefined) ?? chapterNext(c.n), owned = career.owned.includes(c.legend);
+  const mine = rating(myStats(save.car)), theirs = rating(rivalStats(ev)), cond = conditionOf(save.car);
+  const kind = { sprint: 'SPRINT', timeattack: 'TIME', pursuit: 'PURSUIT' };
+  $('chapPanel').innerHTML = `<div class="k">CHAPTER ${pad2(c.n)} · LEGEND #${11 - c.n}</div><h2>${esc(c.title)}</h2>
+    <p class="story">${esc(c.story)}</p>
+    <div class="rp"><span>RACE PROGRESS</span><span>${done}/${c.events.length}</span></div>${segBar(done, c.events.length)}
+    <div class="evs">${c.events.map((e) => `<button data-ev="${e.id}" aria-pressed="${e.id === ev.id}" ${eventPlayable(e) ? '' : 'disabled'}>${kind[e.kind]}<br>${evStars(e.id) ? stars(evStars(e.id)) : e.reward}</button>`).join('')}</div>
+    ${open ? `<div class="owned-note">${esc(ev.brief)} Your PR <b style="color:#fff">${mine}</b> vs ${esc(ev.rival)} <b style="color:${mine < theirs - 15 ? 'var(--orange)' : '#fff'}">${theirs}</b>${cond < 100 ? ` · car ${cond}%` : ''}</div>` : '<div class="owned-note">Win the previous chapter to unlock.</div>'}
+    <div class="legend-card${owned ? ' owned' : ''}"><img src="${thumb(c.legend)}" alt="${esc(CARS[c.legend].name)}"><span class="ribbon">${owned ? 'OWNED · ' : ''}${esc(CARS[c.legend].name.toUpperCase())}</span></div>`;
+  // story bar
+  const won = CHAPTERS.filter((x) => chapterDone(x.n)).length;
+  $('storyBar').innerHTML = `<div class="sp"><div><span>STORY PROGRESS</span><span>${won}/10</span></div>${segBar(won, 10)}</div>
+    <div class="lu"><small>LEGENDS UNLOCK</small><div class="row">${LEGEND_IDS.map((id) => `<img src="${thumb(id)}" class="${career.owned.includes(id) ? 'on' : ''}" alt="${esc(CARS[id].name)}" title="${esc(CARS[id].name)}">`).join('')}</div></div>`;
+  const rb = $<HTMLButtonElement>('raceBtn');
+  rb.disabled = !open || !eventPlayable(ev);
+  rb.dataset.ev = ev.id;
 }
-
-/* ---------------- story screen ---------------- */
-$('cBack').addEventListener('click', () => toMenu());
-function openCareer(): void {
-  state = 'career';
-  for (const id of ['menu', 'sheet', 'garage']) show(id, false);
-  show('career', true);
-  syncWallet();
-  post.render.scene = scene; post.render.camera = camera;
-  const kindName = { sprint: 'Sprint', timeattack: 'Time attack', pursuit: 'Pursuit' };
-  $('chapters').innerHTML = CHAPTERS.map((c) => {
-    const open = chapterOpen(c.n), done = chapterDone(c.n), legend = CARS[c.legend];
-    let canPlay = open;
-    const evs = c.events.map((e) => {
-      const st = evStars(e.id), playable = canPlay;
-      if (st === 0) canPlay = false;
-      return `<button class="ev" data-ev="${e.id}" ${playable ? '' : 'disabled'}><b>${kindName[e.kind]}: ${esc(e.title)}</b>${st ? stars(st) : `<small>${e.reward}</small>`}</button>`;
-    }).join('');
-    return `<div class="chap${open ? '' : ' lock'}">${done ? '<span class="done">WON</span>' : ''}
-      <div class="num">CHAPTER ${c.n} · LEGEND #${11 - c.n}</div><h2>${esc(c.title)}</h2>
-      <div class="legend">Prize: ${esc(legend.name)} (class ${legend.cls})</div>
-      <p>${esc(c.story)}</p>${evs}</div>`;
-  }).join('');
-  const nx = nextEvent();
-  if (nx) $('chapters').children[nx.chapter - 1]?.scrollIntoView({ inline: 'start', block: 'nearest' });
-}
-$('chapters').addEventListener('click', (e) => {
-  const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-ev]');
-  const ev = eventById(b?.dataset.ev);
-  if (!b || b.disabled || !ev) return;
-  const c = CHAPTERS[ev.chapter - 1], mine = rating(myStats(save.car)), theirs = rating(rivalStats(ev)), cond = conditionOf(save.car);
-  sheet(`<div class="card wide"><div><div class="note">Chapter ${c.n} · ${esc(c.title)}</div><h1 style="font-size:34px">${esc(ev.title)}</h1><p class="story">${esc(ev.brief)}</p>
-      <div class="stat2"><div><b>${mine}</b><span>Your rating</span></div><div><b>${theirs}</b><span>${esc(ev.rival)}'s rating</span></div></div>
-      ${mine < theirs - 15 ? '<div class="sub" style="color:var(--amber)">Your car is outclassed. Upgrade it in the garage, or drive a cleaner line.</div>' : ''}
-      ${cond < 100 ? `<div class="sub">Your car is at ${cond}% condition, which costs you speed.</div>` : ''}</div>
-    <div><div class="note">Rewards</div><div class="pay"><div><span>1 star</span><b>${ev.reward}</b></div><div><span>3 stars</span><b>${ev.reward + Math.round(ev.reward * 0.5)}+</b></div><div><span>Best ever</span>${stars(evStars(ev.id))}</div></div>
-      <div class="acts"><button class="btn p" data-act="play" data-ev="${ev.id}">Race in ${esc(CARS[save.car].name)}</button>
-      <div class="row2">${cond < 100 ? `<button class="btn y" data-act="repair">Repair (${repairCost(save.car, cond)})</button>` : ''}<button class="btn g" data-act="garage">Garage</button><button class="btn g" data-act="close">Back</button></div></div></div></div>`);
+$('mapNodes').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-ch]');
+  if (b) { selChapter = Number(b.dataset.ch); selEvent = null; renderHome(); }
 });
+$('chapPanel').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-ev]');
+  if (b && !b.disabled) { selEvent = b.dataset.ev!; renderHome(); }
+});
+$('raceBtn').addEventListener('click', () => { const ev = eventById($('raceBtn').dataset.ev); if (ev) void startRace({ type: 'story', ev }); });
 
 /* ---------------- garage ---------------- */
-let gIdx = 0, gReq = 0, gTab: 'tune' | 'paint' | 'info' = 'tune', gDrag: { x: number; a: number } | null = null;
+let gIdx = 0, gReq = 0, gDrag: { x: number; a: number } | null = null;
+const owned = (id: string): boolean => career.owned.includes(id);
 function openGarage(): void {
   state = 'garage';
   gIdx = CAR_IDS.indexOf(save.car);
-  for (const id of ['menu', 'sheet', 'career']) show(id, false);
+  for (const id of ['home', 'sheet', 'result']) show(id, false);
   show('garage', true);
+  $('garage').classList.remove('preview');
   post.render.scene = gScene; post.render.camera = gCam;
   void showGarageCar();
+  // fetch the street cars in the background so the list fills with pictures
+  void (async () => { for (const id of CAR_IDS) { if (state !== 'garage') return; if (!MODELS[id]) { await loadCar(id); if (state === 'garage') renderCarList(); } } })();
 }
-const owned = (id: string): boolean => career.owned.includes(id);
+function renderCarList(): void {
+  $('carsOwned').textContent = `CARS ${career.owned.length} / ${CAR_IDS.length}`;
+  $('carList').innerHTML = CAR_IDS.map((id, i) => `<button class="cl${i === gIdx ? ' sel' : ''}${owned(id) ? '' : ' lock'}${id === save.car ? ' cur' : ''}" data-car="${i}"><span class="n">${pad2(i + 1)}</span><img src="${thumb(id)}" alt=""><b>${esc(CARS[id].name)}</b></button>`).join('');
+}
 function renderGaragePanel(): void {
   syncWallet();
-  const id = CAR_IDS[gIdx], s = CARS[id], mine = owned(id), up = upgradesOf(id), st = myStats(id);
-  document.querySelectorAll<HTMLElement>('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === gTab)));
-  let body = '';
-  if (gTab === 'tune') {
-    body = `<div class="rating"><span>Rating</span><b>${rating(st)}</b></div>` + UPGRADE_KEYS.map((k) => {
-      const lvl = up[k], cost = upgradeCost(id, k, lvl);
-      const pips = Array.from({ length: MAX_LEVEL }, (_, i) => `<i class="${i < lvl ? 'on' : ''}"></i>`).join('');
-      const buy = !mine ? '' : cost === null ? '<button disabled>MAX</button>'
-        : `<button data-up="${k}" ${career.coins < cost ? 'disabled' : ''}>${cost.toLocaleString('en-US')}</button>${career.tokens > 0 ? `<button class="tk" data-tok="${k}">Use token</button>` : ''}`;
-      return `<div class="up"><b>${UPGRADES[k].name}</b><div class="buy">${buy}</div><div class="pips">${pips}</div><small>${UPGRADES[k].desc}</small></div>`;
-    }).join('');
-  } else if (gTab === 'paint') {
-    const sw = (c: string) => `<button style="background:${c}" data-c="${c}" aria-label="Paint ${c}" aria-pressed="${paintOf(id) === c}"></button>`;
-    body = `<div class="paints">${[s.color, ...BASIC_PAINTS.filter((c) => c !== s.color)].map(sw).join('')}
-      <h3>Rare paints from chests</h3>${career.paints.length ? career.paints.map(sw).join('') : '<span class="note">Open chests to find rare colours.</span>'}</div>`;
-  } else {
-    const row = (l: string, v: number) => `<div class="stat"><span>${l}</span><i><b style="width:${Math.round(clamp((v - 0.8) / 0.55, 0, 1) * 100)}%"></b></i><em>${Math.round(v * 100)}</em></div>`;
-    body = `<p class="desc">${esc(s.desc)}</p>${row('Top speed', st.speed)}${row('Handling', st.handling)}${row('Acceleration', st.nitro)}
-      <p class="credit">${s.credit === 'vanta' ? CREDIT_VANTA : s.credit === 'zuujis' ? CREDIT_Z : CREDIT_PROC}</p>`;
-  }
-  $('gBody').innerHTML = body;
-  const cond = conditionOf(id);
-  let foot = mine ? `<div class="cond"><span>Condition</span><i><b style="width:${cond}%"></b></i><span>${cond}%</span></div>` : '';
-  if (mine && cond < 100) foot += `<button class="btn y" data-repair ${career.coins < repairCost(id, cond) ? 'disabled' : ''}>Repair for ${repairCost(id, cond).toLocaleString('en-US')}</button>`;
-  if (mine) foot += `<button class="btn p" data-pick ${id === save.car ? 'disabled' : ''}>${id === save.car ? 'Driving this car' : 'Drive this car'}</button>`;
-  else if (s.chapter) foot += `<button class="btn g" disabled>Win Story chapter ${s.chapter} to unlock</button>`;
-  else foot += `<button class="btn y" data-buy ${career.coins < (SHOP_PRICES[id] ?? 0) ? 'disabled' : ''}>Buy for ${(SHOP_PRICES[id] ?? 0).toLocaleString('en-US')}</button>`;
-  $('gFoot').innerHTML = foot;
+  renderCarList();
+  const id = CAR_IDS[gIdx], s = CARS[id], mine = owned(id), up = upgradesOf(id), st = myStats(id), v = statValues(st);
+  $('gName').innerHTML = titleName(s.name);
+  $('gTags').innerHTML = `<span>${s.cls}</span><span>LV ${carLevel(up)}</span><span class="pr">PR ${rating(st)}</span>${s.chapter ? `<span>LEGEND #${11 - s.chapter}</span>` : ''}`;
+  const icons: Record<UpgradeKey, string> = {
+    power: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h6l-1 8 9-12h-6z"/></svg>',
+    handling: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M3.5 10h6M14.5 10h6M12 14.5V21"/></svg>',
+    nitro: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M10 2h4v3h-4zM9 6h6l1 3v11a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V9z"/></svg>',
+  };
+  const rows = UPGRADE_KEYS.map((k) => {
+    const lvl = up[k], cost = upgradeCost(id, k, lvl), nextUp = { ...up, [k]: Math.min(MAX_LEVEL, lvl + 1) };
+    const nv = statValues(tunedStats(id, nextUp, conditionOf(id)))[k];
+    const act = !mine ? '' : cost === null ? '<div class="act"><button disabled>MAX</button></div>'
+      : `<div class="act"><span class="cost"><i class="coin sm" style="margin:0"></i>${cost.toLocaleString('en-US')}</span><button data-up="${k}" ${career.coins < cost ? 'disabled' : ''}>UPGRADE</button>${career.parts[k] > 0 ? `<button class="part" data-part="${k}">PART x${career.parts[k]}</button>` : ''}</div>`;
+    return `<div class="pr-row">${icons[k]}<div class="nm">${UPGRADES[k].name.toUpperCase()}<small>LV ${lvl}${lvl < MAX_LEVEL ? ` <em>» ${lvl + 1}</em>` : ''}</small></div>${act}${segBar(lvl, MAX_LEVEL, mine && lvl < MAX_LEVEL ? 1 : 0)}<div class="val">${v[k]}${lvl < MAX_LEVEL && mine ? ` <em>» ${nv}</em>` : ''}</div></div>`;
+  }).join('');
+  let foot = '';
+  if (mine && id !== save.car) foot = '<button class="btn o" data-pick style="width:100%">DRIVE THIS CAR</button>';
+  else if (!mine && s.chapter) foot = `<div class="owned-note">Win Story chapter ${s.chapter} to unlock this legend.</div>`;
+  else if (!mine) foot = `<button class="btn o" data-buy style="width:100%" ${career.coins < (SHOP_PRICES[id] ?? 0) ? 'disabled' : ''}>BUY · ${(SHOP_PRICES[id] ?? 0).toLocaleString('en-US')} COINS</button>`;
+  $('perf').innerHTML = `<h3>PERFORMANCE</h3>${rows}${foot}<p class="credit">${esc(s.desc)} ${s.credit === 'vanta' ? CREDIT_VANTA : s.credit === 'zuujis' ? CREDIT_Z : CREDIT_PROC}</p>`;
+  const cond = conditionOf(id), rc = repairCost(id, cond);
+  $('condCard').innerHTML = `<div class="l"><div><span>CONDITION</span><b>${cond}%</b></div>${segBar(Math.round(cond / 10), 10)}</div>${mine && cond < 100 ? `<button class="rep" data-repair ${career.coins < rc ? 'disabled' : ''}>REPAIR<span><i class="coin sm" style="margin:0"></i>${rc.toLocaleString('en-US')}</span></button>` : ''}`;
+  const sw = (c: string) => `<button style="background:${c}" data-c="${c}" aria-label="Paint ${c}" aria-pressed="${paintOf(id) === c}"></button>`;
+  $('paintCard').innerHTML = `<small>CUSTOM PAINT</small><div class="sw">${[s.color, ...BASIC_PAINTS.filter((c) => c !== s.color), ...career.paints].map(sw).join('')}</div>`;
 }
 async function showGarageCar(): Promise<void> {
-  const id = CAR_IDS[gIdx], req = ++gReq, s = CARS[id];
-  $('gName').textContent = s.name;
-  $('gTag').textContent = `Class ${s.cls}${s.chapter ? ` · Story legend #${11 - s.chapter}` : ''} · ${gIdx + 1}/${CAR_IDS.length}`;
+  const id = CAR_IDS[gIdx], req = ++gReq;
   renderGaragePanel();
   await loadCar(id);
   if (req !== gReq) return;
   setGarageCar(buildCar(id, paintOf(id)));
+  renderCarList();
 }
-$('gBack').addEventListener('click', () => toMenu());
-$('gPrev').addEventListener('click', () => { gIdx = (gIdx + CAR_IDS.length - 1) % CAR_IDS.length; void showGarageCar(); });
-$('gNext').addEventListener('click', () => { gIdx = (gIdx + 1) % CAR_IDS.length; void showGarageCar(); });
-document.querySelector('.tabs')!.addEventListener('click', (e) => {
-  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]');
-  if (b) { gTab = b.dataset.tab as typeof gTab; renderGaragePanel(); }
+$('gBack').addEventListener('click', () => {
+  if ($('garage').classList.contains('preview')) { $('garage').classList.remove('preview'); return; }
+  toHome();
+});
+$('previewBtn').addEventListener('click', () => $('garage').classList.add('preview'));
+$('carList').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-car]');
+  if (b) { gIdx = Number(b.dataset.car); void showGarageCar(); }
 });
 $('garage').addEventListener('click', (e) => {
   const t = e.target as HTMLElement, id = CAR_IDS[gIdx];
-  const up = t.closest<HTMLButtonElement>('[data-up]'), tok = t.closest<HTMLElement>('[data-tok]'), c = t.closest<HTMLElement>('[data-c]');
+  const up = t.closest<HTMLButtonElement>('[data-up]'), part = t.closest<HTMLElement>('[data-part]'), c = t.closest<HTMLElement>('[data-c]');
   if (up && !up.disabled) {
     const k = up.dataset.up as UpgradeKey, cost = upgradeCost(id, k, upgradesOf(id)[k]);
     if (cost !== null && career.coins >= cost) { career.coins -= cost; upgradesOf(id)[k]++; persist(); blip(400, 1000, 0.25, 0.07); }
-  } else if (tok) {
-    const k = tok.dataset.tok as UpgradeKey;
-    if (career.tokens > 0 && upgradesOf(id)[k] < MAX_LEVEL) { career.tokens--; upgradesOf(id)[k]++; persist(); blip(500, 1300, 0.25, 0.07); }
+  } else if (part) {
+    const k = part.dataset.part as UpgradeKey;
+    if (career.parts[k] > 0 && upgradesOf(id)[k] < MAX_LEVEL) { career.parts[k]--; upgradesOf(id)[k]++; persist(); blip(500, 1300, 0.25, 0.07); }
   } else if (c) { save.colors[id] = c.dataset.c!; persist(); void showGarageCar(); return; }
   else if (t.closest('[data-repair]')) repairCar(id);
   else if (t.closest('[data-pick]')) { save.car = id; persist(); blip(500, 900, 0.15, 0.06); }
@@ -585,7 +662,7 @@ $('garage').addEventListener('click', (e) => {
 input.bind($('stL'), $('stR'), $('brk'), $('nitroBtn'));
 const app = $('app');
 app.addEventListener('pointerdown', (e) => {
-  if (state !== 'garage' || (e.target as HTMLElement).closest('button,a,.g-panel')) return;
+  if (state !== 'garage' || (e.target as HTMLElement).closest('button,a,.perf,.car-list,.g-bottom')) return;
   gDrag = { x: e.clientX, a: gAngle };
 });
 app.addEventListener('pointermove', (e) => { if (state === 'garage' && gDrag) setGarageAngle(gDrag.a + (e.clientX - gDrag.x) * 0.01); });
@@ -596,6 +673,26 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && (state === 'drive' || state === 'countdown')) $('pauseBtn').click();
 });
 
+/* ---------------- HUD: arc speedometer ---------------- */
+const SEGS = 24;
+{
+  const cx = 110, cy = 92, r0 = 70, r1 = 84, a0 = 160, a1 = 20, parts: string[] = [];
+  for (let i = 0; i < SEGS; i++) {
+    const s = a0 - (a0 - a1) * (i / SEGS) - 0.6, e = a0 - (a0 - a1) * ((i + 1) / SEGS) + 0.6, rad = Math.PI / 180;
+    const p = (r: number, a: number) => `${(cx + r * Math.cos(a * rad)).toFixed(1)},${(cy - r * Math.sin(a * rad)).toFixed(1)}`;
+    parts.push(`<polygon class="seg${i >= SEGS - 5 ? ' hotz' : ''}" points="${p(r0, s)} ${p(r1, s)} ${p(r1, e)} ${p(r0, e)}"/>`);
+  }
+  $('spdArc').innerHTML = parts.join('');
+}
+const speedSegs = Array.from($('spdArc').querySelectorAll<SVGElement>('.seg'));
+let litSegs = -1;
+function updateSpeedo(v: number): void {
+  const n = Math.round(clamp(v / 74, 0, 1) * SEGS);
+  if (n === litSegs) return;
+  litSegs = n;
+  speedSegs.forEach((el, i) => { el.classList.toggle('on', i < n); el.classList.toggle('hot', i >= SEGS - 5); });
+}
+
 /* ---------------- camera ---------------- */
 function snapCamera(c: Pose): void {
   const f = new THREE.Vector3(Math.sin(c.h), 0, Math.cos(c.h));
@@ -604,7 +701,7 @@ function snapCamera(c: Pose): void {
   camera.position.copy(camPos);
   camera.lookAt(camLook);
 }
-const bigSolids = world.solids.filter((b) => b.x1 - b.x0 > 20);
+const bigSolids = world.solids.filter((b) => b.x1 - b.x0 > 8 && b.z1 - b.z0 > 8);
 function followCamera(c: CarState, dt: number): void {
   const f = new THREE.Vector3(Math.sin(c.h), 0, Math.cos(c.h)), portrait = camera.aspect < 1, back = portrait ? 8.6 : 5.6, upY = portrait ? 3.3 : 1.95;
   const vdir = Math.hypot(c.vx, c.vz) > 3 ? new THREE.Vector3(c.vx, 0, c.vz).normalize() : f;
@@ -615,7 +712,7 @@ function followCamera(c: CarState, dt: number): void {
   let safe = 1;
   for (let k = 1; k <= 10; k++) {
     const u = k / 10, px = c.x + (camPos.x - c.x) * u, pz = c.z + (camPos.z - c.z) * u;
-    if (bigSolids.some((b) => px > b.x0 - 1 && px < b.x1 + 1 && pz > b.z0 - 1 && pz < b.z1 + 1)) { safe = (k - 1) / 10; break; }
+    if (bigSolids.some((b) => px > b.x0 - 0.5 && px < b.x1 + 0.5 && pz > b.z0 - 0.5 && pz < b.z1 + 0.5)) { safe = (k - 1) / 10; break; }
   }
   if (safe < 1) {
     camPos.x = c.x + (camPos.x - c.x) * safe; camPos.z = c.z + (camPos.z - c.z) * safe;
@@ -643,7 +740,7 @@ const _w = new THREE.Vector3();
 function animateCar(car: THREE.Object3D, c: CarState, dt: number): void {
   const u = rigOf(car);
   spinWheels(car, c.speed * dt, -c.steerS * 0.42);
-  car.rotation.z = -c.steerS * Math.min(1, c.speed / 40) * 0.035 * (c.drift ? 1.8 : 1);
+  car.rotation.z = -c.steerS * Math.min(1, Math.abs(c.speed) / 40) * 0.035 * (c.drift ? 1.8 : 1);
   const boost = c.boostT > 0;
   for (const f of u.flames) { f.visible = boost; if (boost) f.scale.set(1, 0.8 + Math.random() * 0.5, 1); }
 }
@@ -666,10 +763,17 @@ function effects(car: THREE.Object3D, c: CarState, dt: number): void {
     spray.spawn(w.x, 0.25, w.z, -c.vx * 0.1 + (Math.random() - 0.5) * 2, 0.8 + Math.random(), -c.vz * 0.1 + (Math.random() - 0.5) * 2, 0.4, 0.35, 0.5, 0.3);
   }
 }
+function bumpCombo(): void {
+  combo.n++; combo.t = 3;
+  $('combo').hidden = false;
+  $('comboN').textContent = String(combo.n);
+  $('comboC').textContent = String(Math.round(tally.near * 15 + tally.drift * 10));
+}
 
 /* ---------------- main loop ---------------- */
 let last = performance.now();
 const ghostTrack = (): Pose[] | null => (race?.type === 'chase' ? race.track : race?.type === 'story' && race.ev.kind !== 'timeattack' ? race.rival.track : null);
+const progressOf = (p: { x: number; z: number }): number => clamp(1 - Math.hypot(world.exit.x - p.x, world.exit.z - p.z) / startExit, 0, 1);
 
 function frame(now: number): void {
   requestAnimationFrame(frame);
@@ -683,12 +787,12 @@ function frame(now: number): void {
     if (n !== lastCount && n > 0) {
       lastCount = n;
       const sub = race.type === 'chase' ? `Chasing ${label(race.run)} for ${money(race.run.bounty)}` : race.type === 'story' ? race.ev.brief : 'Reach the green exit';
-      msg(String(n), sub, race.type === 'chase' || (race.type === 'story' && race.ev.kind === 'pursuit') ? 'var(--cyan)' : 'var(--pink)');
+      msg(String(n), sub, race.type === 'chase' || (race.type === 'story' && race.ev.kind === 'pursuit') ? 'var(--cyan)' : 'var(--orange)');
       blip(500, 500, 0.12, 0.06);
     }
     if (countdown <= 0) {
       state = 'drive';
-      msg('Go', sim instanceof ChaseSim ? 'They have a 2 second head start' : 'Drift the corners, skim traffic for Nitro', 'var(--green)');
+      msg('GO', sim instanceof ChaseSim ? 'They have a 2 second head start' : 'Drift the corners, skim traffic for Nitro', 'var(--green)');
       blip(900, 900, 0.2, 0.07);
     }
     followCamera(sim.car, dt);
@@ -711,20 +815,24 @@ function frame(now: number): void {
     effects(playerCar, c, dt);
     followCamera(c, dt);
     traffic.update(t, camera.position);
-    engineSound(c.speed, c.boostT > 0, c.drift);
+    engineSound(Math.abs(c.speed), c.boostT > 0, c.drift);
     for (const e of events) {
       tally.events.push(e);
-      if (e === 'crash') { tally.crashes++; shake = 0.9; flash(); noise(0.35, 0.35, 500); toast('Crash'); sparkBurst(c.x, c.z, 30); }
+      if (e === 'crash') { tally.crashes++; shake = 0.9; flash(); noise(0.35, 0.35, 500); toast('CRASH'); sparkBurst(c.x, c.z, 30); combo.n = 0; combo.t = 0; $('combo').hidden = true; }
       else if (e === 'wall') { shake = 0.5; noise(0.2, 0.2, 700); sparkBurst(c.x, c.z, 20); }
       else if (e === 'scrape') { if (Math.random() < 0.3) sparkBurst(c.x, c.z, 4); }
-      else if (e === 'near') { tally.near++; toast('Near miss, Nitro +25%'); blip(700, 1100, 0.15, 0.05); }
-      else if (e === 'boost') { blip(200, 900, 0.6, 0.06); toast('Nitro'); }
+      else if (e === 'near') { tally.near++; toast('NEAR MISS · NITRO +25%'); blip(700, 1100, 0.15, 0.05); bumpCombo(); }
+      else if (e === 'boost') { blip(200, 900, 0.6, 0.06); toast('NITRO'); }
     }
     events.length = 0;
-    if (race?.type === 'story') $('dmgBar').style.width = Math.max(0, conditionOf(save.car) - damageFrom(tally.events, upgradesOf(save.car).armor)) + '%';
+    const driftSec = Math.floor(c.driftT);
+    if (driftSec > combo.lastDriftSec && driftSec >= 1) bumpCombo();
+    combo.lastDriftSec = driftSec;
+    if (combo.t > 0) { combo.t -= dt; if (combo.t <= 0) { combo.n = 0; $('combo').hidden = true; } }
+    if (race?.type === 'story') $('dmgBar').style.width = Math.max(0, conditionOf(save.car) - damageFrom(tally.events)) + '%';
     const drifting = c.driftT > 0.35;
     $('drift').classList.toggle('on', drifting);
-    if (drifting) $('drift').textContent = 'Drift ' + c.driftT.toFixed(1) + 's, Nitro filling';
+    if (drifting) $('drift').textContent = 'DRIFT ' + c.driftT.toFixed(1) + 's';
     let g: Pose | null = null;
     if (gt && ghostCar) {
       g = poseAt(gt, sim.tick + acc / DT);
@@ -732,9 +840,14 @@ function frame(now: number): void {
       spinWheels(ghostCar, 40 * dt * 0.42, 0);
       const d = Math.hypot(c.x - g.x, c.z - g.z);
       $('tgtDist').textContent = Math.round(d) + ' m';
-      if (sim instanceof ChaseSim) $('tgtSub').textContent = sim.tick < HEAD_START_TICKS ? 'Wait for it…' : d < 25 ? 'Almost there!' : 'Target ahead';
-      else $('tgtSub').textContent = race?.type === 'story' ? race.ev.rival : '';
+      $('tgtSub').textContent = sim instanceof ChaseSim ? (sim.tick < HEAD_START_TICKS ? 'Wait for it…' : d < 25 ? 'Almost there!' : 'Target ahead') : '';
     }
+    // progress rail and position
+    const pm = progressOf(c), pr = g ? progressOf(g) : 0;
+    $('trkFill').style.width = pm * 100 + '%';
+    $('trkMe').style.left = pm * 100 + '%';
+    if (g) $('trkRival').style.left = pr * 100 + '%';
+    if (race?.type === 'story' && race.ev.kind === 'sprint') $('posN').textContent = pm >= pr ? '1' : '2';
     if (sim instanceof ChaseSim) {
       $('tVal').textContent = Math.max(0, (sim.targetTicks - sim.tick) / TICK_HZ).toFixed(1);
       const on = Math.floor(t * 6) % 2, bar = rigOf(playerCar).bar;
@@ -743,22 +856,24 @@ function frame(now: number): void {
       copFlash.intensity = 8;
       sirenTick(t);
     } else $('tVal').textContent = t.toFixed(1);
-    $('spd').textContent = String(Math.round(Math.hypot(c.vx, c.vz) * KMH));
-    $('nitroFill').style.height = Math.round(c.nitro * 100) + '%';
+    const v = Math.hypot(c.vx, c.vz);
+    $('spd').textContent = String(Math.round(v * KMH));
+    updateSpeedo(v);
+    $('nitroBtn').style.setProperty('--p', String(Math.round(c.nitro * 100)));
     $('nitroBtn').classList.toggle('ready', c.nitro >= 1);
     minimap.draw(c, g, sim instanceof ChaseSim);
     blurTarget = clamp((c.speed - 40) / 30, 0, 1) * 0.55 + (c.boostT > 0 ? 0.6 : 0);
     if (sim.result) finish();
     else if (storyLost()) finish(true);
-  } else if (state === 'menu' || state === 'career') {
+  } else if (state === 'home') {
     attractT += dt * (REDUCED_MOTION ? 0.25 : 1);
     const tt = (attractT * TICK_HZ) % attract.ticks, g = poseAt(attract.track, tt);
     if (attractCar) { attractCar.visible = true; placeCar(attractCar, g); spinWheels(attractCar, 40 * dt * 0.42, 0); }
-    const ang = attractT * 0.25, d = 7 + Math.sin(attractT * 0.3) * 1.5;
-    camera.position.set(g.x + Math.sin(g.h + ang) * d, 1.5 + Math.sin(attractT * 0.4) * 0.3, g.z + Math.cos(g.h + ang) * d);
-    camera.lookAt(g.x, 0.7, g.z);
-    // landscape: put the car in the gap between the menu columns
-    if (camera.aspect >= 1) camera.setViewOffset(innerWidth * 1.25, innerHeight, innerWidth * 0.05, innerHeight * 0.02, innerWidth, innerHeight);
+    const ang = attractT * 0.2, d = 6.5 + Math.sin(attractT * 0.3) * 1.2;
+    camera.position.set(g.x + Math.sin(g.h + ang) * d, 1.4 + Math.sin(attractT * 0.4) * 0.25, g.z + Math.cos(g.h + ang) * d);
+    camera.lookAt(g.x, 0.8, g.z);
+    // the car sits bottom-right, like the poster, leaving room for the map
+    if (camera.aspect >= 1) camera.setViewOffset(innerWidth * 1.5, innerHeight * 1.3, 0, 0, innerWidth, innerHeight);
     else camera.clearViewOffset();
     camera.fov = 40;
     camera.updateProjectionMatrix();
@@ -786,11 +901,12 @@ function frame(now: number): void {
 
 /* ---------------- boot ---------------- */
 setupQuality();
-toMenu();
+toHome();
 $('loading').remove();
 requestAnimationFrame(frame);
 
-/** Test hook (read-only snapshot plus a story shortcut) used by the automated browser tests. */
+/** Test hook (read-only snapshot plus e2e-only shortcuts) used by the automated browser tests. */
+const E2E = new URLSearchParams(location.search).has('e2e');
 (window as unknown as { __getaway: unknown }).__getaway = {
   get state() { return state; },
   get sim() { return sim; },
@@ -799,9 +915,15 @@ requestAnimationFrame(frame);
   get trafficDrawn() { return traffic.drawn; },
   get career() { return career; },
   bountyFor,
-  /** Only with ?e2e in the URL: end the current race as a loss, so tests can reach the result screen quickly. */
-  e2eFinish: new URLSearchParams(location.search).has('e2e') ? () => { if (state === 'drive') finish(true); } : undefined,
-  /** Only with ?e2e: move your car (to test collisions against what is drawn). */
-  e2eTeleport: new URLSearchParams(location.search).has('e2e') ? (x: number, z: number, h: number) => { if (sim) Object.assign(sim.car, { x, z, h, vx: 0, vz: 0, speed: 0 }); } : undefined,
   world,
+  /** Only with ?e2e: end the current race as a loss, so tests can reach the result screen quickly. */
+  e2eFinish: E2E ? () => { if (state === 'drive') finish(true); } : undefined,
+  /** Only with ?e2e: end the current story race as a win by the given margin in ticks. */
+  e2eWin: E2E ? (margin = 200) => {
+    if (state !== 'drive' || race?.type !== 'story' || !sim) return;
+    if (sim instanceof GetawaySim) { sim.result = 'escaped'; sim.tick = Math.max(1, race.rival.ticks - margin); } else { sim.result = 'busted'; }
+    finish();
+  } : undefined,
+  /** Only with ?e2e: move your car (to test collisions against what is drawn). */
+  e2eTeleport: E2E ? (x: number, z: number, h: number) => { if (sim) Object.assign(sim.car, { x, z, h, vx: 0, vz: 0, speed: 0 }); } : undefined,
 };

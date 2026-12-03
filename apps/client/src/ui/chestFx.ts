@@ -1,4 +1,4 @@
-import { CHESTS, type ChestKind, type Reward } from '@getaway/sim';
+import { CHESTS, UPGRADES, type ChestKind, type Reward } from '@getaway/sim';
 import { $, show } from '../dom';
 import { blip, noise } from '../game/audio';
 
@@ -80,10 +80,10 @@ export function playChestOpening(kind: ChestKind, rewards: Reward[]): Promise<vo
           chest.style.transform = 'translateY(30vh) scale(.6)';
           chest.style.opacity = '.25';
           const cards = rewards.map((rw, i) => {
-            const delay = `style="animation-delay:${0.15 + i * 0.35}s"`;
-            if (rw.kind === 'coins') return `<div class="rw" ${delay}><div class="ico"><span class="coin"></span></div><b>+${rw.amount.toLocaleString('en-US')}</b><span>Coins</span></div>`;
-            if (rw.kind === 'token') return `<div class="rw" ${delay}><div class="ico"><span class="bolt"></span></div><b>+${rw.amount}</b><span>Upgrade token${rw.amount > 1 ? 's' : ''}</span></div>`;
-            return `<div class="rw" ${delay}><div class="ico"><span class="dot" style="background:${rw.color};color:${rw.color}"></span></div><b>New paint</b><span>Rare colour</span></div>`;
+            const st = `style="animation-delay:${0.15 + i * 0.35}s;--r:${(i - (rewards.length - 1) / 2) * 5}deg"`;
+            if (rw.kind === 'coins') return `<div class="rw" ${st}><div class="kind">Coins</div><div class="ico"><span class="coin"></span></div><b>+${rw.amount.toLocaleString('en-US')}</b></div>`;
+            if (rw.kind === 'part') return `<div class="rw" ${st}><div class="kind">${UPGRADES[rw.key].partKind}</div><div class="ico"><i class="gear"></i></div><b>${UPGRADES[rw.key].part}</b><span>x${rw.amount} · +${rw.amount} ${UPGRADES[rw.key].name} level${rw.amount > 1 ? 's' : ''}</span></div>`;
+            return `<div class="rw" ${st}><div class="kind">Rare paint</div><div class="ico"><span class="dot" style="background:${rw.color};color:${rw.color}"></span></div><b>New colour</b></div>`;
           }).join('');
           const box = document.createElement('div');
           box.className = 'rewards';
@@ -91,7 +91,7 @@ export function playChestOpening(kind: ChestKind, rewards: Reward[]): Promise<vo
           root.appendChild(box);
           rewards.forEach((_, i) => setTimeout(() => blip(700 + i * 150, 1100 + i * 150, 0.15, 0.05), 150 + i * 350));
           const btn = document.createElement('button');
-          btn.className = 'btn y cfx-hint';
+          btn.className = 'btn o cfx-hint';
           btn.style.cssText = 'left:50%;right:auto;transform:translateX(-50%);animation:none;padding:12px 40px;bottom:calc(var(--sb) + 8px);position:absolute';
           btn.textContent = 'Collect';
           btn.addEventListener('click', () => { cancelAnimationFrame(raf); show('chestFx', false); root.innerHTML = ''; resolve(); });

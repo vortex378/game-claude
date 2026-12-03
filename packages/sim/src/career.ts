@@ -5,18 +5,17 @@ import type { SimEvent } from './physics';
 
 /* ======================= upgrades ======================= */
 
-export type UpgradeKey = 'engine' | 'tires' | 'turbo' | 'nitro' | 'armor';
-export const UPGRADE_KEYS: UpgradeKey[] = ['engine', 'tires', 'turbo', 'nitro', 'armor'];
-export const MAX_LEVEL = 5;
+export type UpgradeKey = 'power' | 'handling' | 'nitro';
+export const UPGRADE_KEYS: UpgradeKey[] = ['power', 'handling', 'nitro'];
+export const MAX_LEVEL = 10;
 export type Upgrades = Record<UpgradeKey, number>;
-export const noUpgrades = (): Upgrades => ({ engine: 0, tires: 0, turbo: 0, nitro: 0, armor: 0 });
+export const noUpgrades = (): Upgrades => ({ power: 0, handling: 0, nitro: 0 });
 
-export const UPGRADES: Record<UpgradeKey, { name: string; desc: string; base: number }> = {
-  engine: { name: 'Engine', desc: '+2.5% top speed per level', base: 300 },
-  tires: { name: 'Tires', desc: '+3% grip and turn rate per level', base: 250 },
-  turbo: { name: 'Turbo', desc: '+3.5% acceleration and Nitro gain per level', base: 280 },
-  nitro: { name: 'Nitro tank', desc: 'Start fuller, boost longer', base: 220 },
-  armor: { name: 'Armor', desc: 'Keep more speed in crashes, take less damage', base: 200 },
+/** Each upgrade also has a part that chests drop; one part = one free level. */
+export const UPGRADES: Record<UpgradeKey, { name: string; desc: string; base: number; part: string; partKind: string }> = {
+  power: { name: 'Power', desc: 'Top speed and acceleration', base: 260, part: 'Turbocore', partKind: 'Engine part' },
+  handling: { name: 'Handling', desc: 'Grip and turn rate', base: 220, part: 'Coilover', partKind: 'Suspension part' },
+  nitro: { name: 'Nitro', desc: 'Fuller tank, longer and stronger boosts', base: 200, part: 'Nitrous kit', partKind: 'Nitro part' },
 };
 
 /** Price tier: street cars 1, legends rise with their chapter. */
@@ -24,21 +23,31 @@ export const tierOf = (carId: string): number => 1 + (CARS[carId]?.chapter ?? 0)
 
 export function upgradeCost(carId: string, key: UpgradeKey, level: number): number | null {
   if (level >= MAX_LEVEL) return null;
-  return Math.round((UPGRADES[key].base * tierOf(carId) * Math.pow(1.6, level)) / 10) * 10;
+  return Math.round((UPGRADES[key].base * tierOf(carId) * Math.pow(1.32, level)) / 10) * 10;
 }
 
 /** Car stats after upgrades and damage. condition is 0..100. */
 export function tunedStats(carId: string, up: Upgrades, condition = 100): CarStats {
   const b = CARS[carId].stats, c = Math.max(0, Math.min(100, condition)) / 100;
   return {
-    speed: b.speed * (1 + 0.025 * up.engine) * (0.82 + 0.18 * c),
-    handling: b.handling * (1 + 0.03 * up.tires) * (0.9 + 0.1 * c),
-    nitro: b.nitro * (1 + 0.035 * up.turbo),
-    nitroStart: 0.35 + 0.13 * up.nitro,
-    boostSec: 2.6 + 0.2 * up.nitro,
-    armor: 0.15 * up.armor,
+    speed: b.speed * (1 + 0.02 * up.power) * (0.82 + 0.18 * c),
+    handling: b.handling * (1 + 0.025 * up.handling) * (0.9 + 0.1 * c),
+    nitro: b.nitro * (1 + 0.015 * up.power + 0.012 * up.nitro),
+    nitroStart: 0.35 + 0.065 * up.nitro,
+    boostSec: 2.6 + 0.12 * up.nitro,
   };
 }
+
+/** Display values for the garage (bigger numbers read better; they track the real stats). */
+export function statValues(s: CarStats): Record<UpgradeKey, number> {
+  return {
+    power: Math.round(780 * s.speed * (0.7 + 0.3 * s.nitro)),
+    handling: Math.round(660 * s.handling),
+    nitro: Math.round(600 * (s.nitro + ((s.nitroStart ?? 0.35) - 0.35) * 0.6 + ((s.boostSec ?? 2.6) - 2.6) * 0.15)),
+  };
+}
+/** Car level shown in the garage: 1 + every upgrade level bought. */
+export const carLevel = (up: Upgrades): number => 1 + up.power + up.handling + up.nitro;
 
 /** Overall rating shown in the garage (stock Skipjack ≈ 300). */
 export function rating(s: CarStats): number {
@@ -48,10 +57,10 @@ export function rating(s: CarStats): number {
 /* ======================= damage and repair ======================= */
 
 /** Condition points lost in a race. */
-export function damageFrom(events: readonly SimEvent[], armorLevel: number): number {
+export function damageFrom(events: readonly SimEvent[]): number {
   let d = 0;
   for (const e of events) d += e === 'crash' ? 8 : e === 'wall' ? 5 : e === 'scrape' ? 0.4 : 0;
-  return Math.round(d * (1 - 0.12 * armorLevel));
+  return Math.round(d);
 }
 
 export function repairCost(carId: string, condition: number): number {
@@ -141,11 +150,11 @@ export function payoutFor(ev: StoryEvent, stars: number, prevStars: number, rs: 
 
 export type ChestKind = 'bronze' | 'silver' | 'gold' | 'legend';
 export const CHEST_SLOTS = 4;
-export const CHESTS: Record<ChestKind, { name: string; coins: [number, number]; tokens: [number, number]; paintChance: number; color: string }> = {
-  bronze: { name: 'Bronze Chest', coins: [80, 200], tokens: [0, 0], paintChance: 0.1, color: '#d98a4a' },
-  silver: { name: 'Silver Chest', coins: [200, 450], tokens: [0, 1], paintChance: 0.25, color: '#c9d3e6' },
-  gold: { name: 'Gold Chest', coins: [500, 1000], tokens: [1, 2], paintChance: 0.5, color: '#ffc531' },
-  legend: { name: 'Legend Chest', coins: [1200, 2200], tokens: [2, 4], paintChance: 1, color: '#ff4fd8' },
+export const CHESTS: Record<ChestKind, { name: string; coins: [number, number]; parts: [number, number]; paintChance: number; color: string }> = {
+  bronze: { name: 'Common Chest', coins: [80, 200], parts: [1, 1], paintChance: 0.1, color: '#d98a4a' },
+  silver: { name: 'Rare Chest', coins: [200, 450], parts: [2, 3], paintChance: 0.25, color: '#3fd5ff' },
+  gold: { name: 'Epic Chest', coins: [500, 1000], parts: [3, 4], paintChance: 0.5, color: '#ffc531' },
+  legend: { name: 'Legend Chest', coins: [1200, 2200], parts: [5, 6], paintChance: 1, color: '#ff4fd8' },
 };
 
 /** Which chest a race earns, if any. */
@@ -156,7 +165,7 @@ export function chestFor(stars: number, chapterDone: boolean, lastChapter: boole
   return null;
 }
 
-export type Reward = { kind: 'coins'; amount: number } | { kind: 'token'; amount: number } | { kind: 'paint'; color: string };
+export type Reward = { kind: 'coins'; amount: number } | { kind: 'part'; key: UpgradeKey; amount: number } | { kind: 'paint'; color: string };
 
 /** Paints beyond the basic palette, found in chests. */
 export const RARE_PAINTS = ['#00ffd5', '#ff0055', '#c6ff00', '#ffd700', '#8a2be2', '#ff7ab6', '#2de2e6', '#f5f5dc'];
@@ -165,8 +174,9 @@ export function openChest(kind: ChestKind, seed: number, ownedPaints: readonly s
   const r = mulberry32(seed), c = CHESTS[kind], out: Reward[] = [];
   const between = ([a, b]: [number, number]) => a + Math.floor(r() * (b - a + 1));
   out.push({ kind: 'coins', amount: Math.round(between(c.coins) / 10) * 10 });
-  const tokens = between(c.tokens);
-  if (tokens > 0) out.push({ kind: 'token', amount: tokens });
+  const n = between(c.parts), got: Partial<Record<UpgradeKey, number>> = {};
+  for (let i = 0; i < n; i++) { const k = UPGRADE_KEYS[Math.floor(r() * UPGRADE_KEYS.length)]; got[k] = (got[k] ?? 0) + 1; }
+  for (const k of UPGRADE_KEYS) if (got[k]) out.push({ kind: 'part', key: k, amount: got[k]! });
   if (r() < c.paintChance) {
     const pool = RARE_PAINTS.filter((p) => !ownedPaints.includes(p));
     if (pool.length) out.push({ kind: 'paint', color: pool[Math.floor(r() * pool.length)] });
